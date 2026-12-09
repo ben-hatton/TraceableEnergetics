@@ -5,8 +5,12 @@ using TraceableEnergetics: potential_difference, domain_integral
 
 # the active tracers of config.jl and a cellular flow, ψ = 0.01 sin(2πx/Lx) sin²(πz/Lz) [m² s⁻¹], zero at the walls
 flow_fields = (; consvar = θ_active, q = q_active, u = z -> 0.0, ψ = (X, Z) -> 0.01 * sin(2π * X / Lx) * sin(π * Z / Lz)^2)
-flow_state(model::AN2D) = initialize(model, flow_fields)
-flow_state(model::FC2D) = initialize(model, flow_fields; pref = 1e5)
+flow_state(model::AN2D) = CFAnelastics.initialize(model; flow_fields.consvar, flow_fields.q,
+                                                  velocity = perturbation_velocity(model, flow_fields.ψ))
+flow_state(model::FC2D) = let density = CFCompressible.balanced_density(model; flow_fields.consvar, flow_fields.q, pref = 1e5)
+    CFCompressible.initialize(model; density, flow_fields.consvar, flow_fields.q,
+                              velocity = perturbation_velocity(model, flow_fields.ψ; density))
+end
 
 # an open diagnostics session of the book with the Lorenz reference state, for the state with flow, and its fields on the
 # interior cells

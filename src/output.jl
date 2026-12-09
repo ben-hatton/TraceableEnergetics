@@ -47,7 +47,7 @@ function record! end
 #####
 
 """
-    file = DataFile(path, model, names; reference_state = nothing)
+    file = DataFile(path, model, names; reference_state = nothing, entries = (;))
     field, t = read_diagnostic(path, name)
 
 File of the diagnostics `names` (a tuple of symbols, see `diagnostic_info(model)`) of `model`, as full arrays with
@@ -58,7 +58,8 @@ halo, one per time slice, for post-processing; the format is chosen from the ext
 - `.jld2`: JLD2, the same contents, with the diagnostic at slice n under `"name/n"` and its time under `"t/n"`.
 A number (location `()`, e.g. `integrated_kinetic_energy`) is a variable on `t` alone, with the location "none" in
 NetCDF. A profile on the z axis (location `(nothing, Cell())`, e.g. `p_star`) is a variable on (z, t). The diagnostics
-of a reference state need it as the keyword `reference_state`, as for `diagnostics`. An existing file is overwritten.
+of a reference state need it as the keyword `reference_state`, and the user's own diagnostics their `entries`, as for
+`diagnostics`. An existing file is overwritten.
 `loop` closes it when the run ends (otherwise, `close(file)`).
 
 `read_diagnostic` reads back the diagnostic `name` from either format: an (x, z, t) array, with halo, for a field, a
@@ -70,9 +71,9 @@ mutable struct DataFile{Handle, Names}
     slices::Int                 # number of slices recorded so far
 end
 
-function DataFile(path::AbstractString, model, names::Tuple; reference_state = nothing)
+function DataFile(path::AbstractString, model, names::Tuple; reference_state = nothing, entries = (;))
     mkpath(dirname(abspath(path)))
-    info = NamedTuple{names}(diagnostic_info(model; reference_state))
+    info = NamedTuple{names}(diagnostic_info(model; reference_state, entries))
     handle = create_file(Val(Symbol(extension(path))), path, model, info)
     return DataFile(handle, names, 0)
 end
@@ -178,15 +179,28 @@ end
 #####
 
 """
-    series = IntegralSeries(model, names; reference_state = nothing, file = nothing)
+    series = IntegralSeries(model, names; reference_state = nothing, entries = (;), file = nothing)
     series = read_series(file)
 
 An output of `Outputs` (see `record!`) that keeps, at every call, the integral over the box ∫ f dx dz of each cell
 diagnostic f among `names` [W m⁻¹ for a term of a budget], and the value of each number (location `()`), for time series
 finer than the fields written to a data file: `series.times` [s] and `series.values[name]`. Profiles and fields on the
-faces among `names` are skipped. The diagnostics of a reference state need it as the keyword `reference_state`. With a
-`file` (JLD2), `close(series)`, called by `loop` when the run ends, saves the times and values there, and `read_series`
-reads them back as `(; times, values)`.
+faces among `names` are skipped. The diagnostics of a reference state need it as the keyword `reference_state`, and
+the user's own diagnostics their `entries`, as for `diagnostics`. With a
+`file`, `close(series)`, called by `loop` when the run ends, saves the times and values there, in the format of its
+extension:
+- `.nc`: NetCDF, a variable per name on the dimension `t`, with its `long_name` and `units`: for a cell diagnostic,
+  "integral over the box of" its long name, in its units times m² (e.g. J m⁻³ ↦ J m⁻¹, per unit length along y);
+- `.jld2`: JLD2, the times under `"times"` and the dictionary of values under `"values"`.
+`read_series` reads either back as `(; times, values)`, with `values` a dictionary from names to vectors.
+
+# Example
+```julia
+series = IntegralSeries(model, (:ρq, :ρK, :ρP); file = "series.nc")   # ∫ρq [kg m⁻¹], ∫ρK and ∫ρP [J m⁻¹]
+CFAnelastics.loop(state, model, scheme, params; outputs = Outputs(series), book = diagnostics(model))
+(; times, values) = read_series("series.nc")
+energy = values[:ρK] .+ values[:ρP]                                     # ∫ρ(K + P) dV at each output [J m⁻¹]
+```
 """
 struct IntegralSeries{M, F}
     model::M
@@ -194,15 +208,33 @@ struct IntegralSeries{M, F}
     numbers::Vector{Symbol}             # the numbers, kept as they are
     times::Vector{F}
     values::Dict{Symbol, Vector{F}}
+    attributes::Dict{Symbol, @NamedTuple{long_name::String, units::String}}   # of each series, for NetCDF
     file::Union{Nothing, String}        # where `close` saves the series, if anywhere
 end
-function IntegralSeries(model, names; reference_state = nothing, file = nothing)
-    info = diagnostic_info(model; reference_state)
+function IntegralSeries(model, names; reference_state = nothing, entries = (;), file = nothing)
+    # the format of the file, checked now rather than at the end of the run
+    isnothing(file) || extension(file) in ("nc", "jld2") ||
+        throw(ArgumentError("unknown file format .$(extension(file)) for an IntegralSeries, use .nc or .jld2"))
+    info = diagnostic_info(model; reference_state, entries)
     cells = [name for name in names if info[name].location == (Cell(), Cell())]
     numbers = [name for name in names if info[name].location == ()]
     F = typeof(model.dx)
-    return IntegralSeries(model, cells, numbers, F[], Dict(name => F[] for name in (cells..., numbers...)), file)
+    # the integral of a cell diagnostic is named and measured as such; a number keeps its own name and units
+    attributes = Dict(name => (; long_name = "integral over the box of " * info[name].long_name,
+                                 units = integrated_units(info[name].units)) for name in cells)
+    merge!(attributes, Dict(name => (; long_name = info[name].long_name, units = info[name].units) for name in numbers))
+    return IntegralSeries(model, cells, numbers, F[], Dict(name => F[] for name in (cells..., numbers...)), attributes,
+                          file)
 end
+
+"""
+    units = integrated_units(units)
+
+The units of the integral ∫ f dx dz of a cell diagnostic f of `units`, per unit length along y: a density per m³
+becomes one per m (e.g. "W m⁻³" ↦ "W m⁻¹"), any other unit is multiplied by m² ("K" ↦ "K m²", "1" ↦ "m²").
+"""
+integrated_units(units) = endswith(units, "m⁻³") ? chop(units; tail = 1) * "¹" : units == "1" ? "m²" : units * " m²"
+
 function record!(series::IntegralSeries, session, t)
     (; domain, dx, dz) = series.model
     push!(series.times, t)
@@ -211,10 +243,36 @@ function record!(series::IntegralSeries, session, t)
     return series
 end
 function Base.close(series::IntegralSeries)
-    isnothing(series.file) || JLD2.jldsave(series.file; times = series.times, values = series.values)
+    isnothing(series.file) || save_series(Val(Symbol(extension(series.file))), series.file, series)
     return series
 end
-read_series(file) = JLD2.jldopen(handle -> (; times = handle["times"], values = handle["values"]), file, "r")
+read_series(file) = read_series(Val(Symbol(extension(file))), file)
+read_series(::Val{E}, file) where E = throw(ArgumentError("unknown file format .$E for a series, use .nc or .jld2"))
+
+# NetCDF: the times on the dimension t, and a variable per series on it
+function save_series(::Val{:nc}, path, series)
+    mkpath(dirname(abspath(path)))
+    NCDataset(path, "c") do ds
+        ds.attrib["model"] = string(nameof(typeof(series.model)))
+        defDim(ds, "t", length(series.times))
+        defVar(ds, "t", series.times, ("t",); attrib = ["units" => "s"])
+        for (name, values) in series.values
+            (; long_name, units) = series.attributes[name]
+            defVar(ds, string(name), values, ("t",); attrib = ["long_name" => long_name, "units" => units])
+        end
+    end
+end
+read_series(::Val{:nc}, path) = NCDataset(path) do ds
+    names = filter(!=("t"), keys(ds))         # every variable but the times
+    return (; times = Array(ds["t"].var), values = Dict(Symbol(name) => Array(ds[name].var) for name in names))
+end
+
+# JLD2: the times and the dictionary of values
+function save_series(::Val{:jld2}, path, series)
+    mkpath(dirname(abspath(path)))
+    JLD2.jldsave(path; times = series.times, values = series.values)
+end
+read_series(::Val{:jld2}, path) = JLD2.jldopen(handle -> (; times = handle["times"], values = handle["values"]), path, "r")
 
 """
     output = Thinned(output, every)
@@ -239,13 +297,16 @@ Base.close(thinned::Thinned) = close(thinned.output)
 #####
 
 """
-    video = DiagnosticVideo(model, name; file = nothing, label = "AN2D" or "FC2D", style...)
+    video = DiagnosticVideo(model, name; file = nothing, label = "AN2D" or "FC2D", reference_state = nothing,
+                            entries = (;), style...)
     save(file, videos...; colormap = :thermal, colorrange, framerate = 20)
 
 Frames of the diagnostic `name` of `model` on the interior of the box, for viewing: one frame per `record!`, e.g. as
 an output of `Outputs`. With a `file`, `close(video)` (called by `loop` when the run ends) saves it there, with the
 keywords `style` of `save`. `save` saves one or more videos of the same diagnostic, e.g. of two models, as heatmaps
-side by side, with a shared colorbar of its long name and units; the colour range defaults to that of all frames.
+side by side, with a shared colorbar of its long name and units; the colour range defaults to that of all frames. The
+diagnostics of a reference state need it as the keyword `reference_state`, and the user's own diagnostics their
+`entries`, as for `diagnostics`.
 """
 struct DiagnosticVideo{F, Coordinates, Style}
     file::Union{Nothing, String}    # where `close` saves the video, if anywhere
@@ -259,11 +320,12 @@ struct DiagnosticVideo{F, Coordinates, Style}
     times::Vector{F}            # time of each frame [s]
 end
 
-function DiagnosticVideo(model, name::Symbol; file = nothing, label = string(nameof(typeof(model))), style...)
-    (; long_name, units) = diagnostic_info(model)[name]
+function DiagnosticVideo(model, name::Symbol; file = nothing, label = string(nameof(typeof(model))),
+                         reference_state = nothing, entries = (;), style...)
+    (; long_name, units) = diagnostic_info(model; reference_state, entries)[name]
     F = typeof(model.dx)
-    return DiagnosticVideo(file, NamedTuple(style), name, label, long_name, units, diagnostic_coordinates(model, name),
-                           Matrix{F}[], F[])
+    return DiagnosticVideo(file, NamedTuple(style), name, label, long_name, units,
+                           diagnostic_coordinates(model, name; reference_state, entries), Matrix{F}[], F[])
 end
 
 function record!(video::DiagnosticVideo, session, t)

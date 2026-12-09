@@ -40,4 +40,5 @@ notes/**/*.fdb_latexmk
 
 # Experiment output (videos, data)
 examples/**/output/
+validation/**/output/
 TraceableEnergetics.code-workspace

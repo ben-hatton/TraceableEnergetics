@@ -15,13 +15,15 @@ equations, using energy-consistent finite-volume discretisations of both models 
 - CFAnelastics, CFCompressible and CFPlanets are ordinary registered dependencies (compat in Project.toml). They are
   developed in their own repositories, not here; while a change is pending, the dependency is the user's fork branch
   `traceable-energetics` through [sources] in Project.toml.
-- examples/, tools/: the science that uses the packages. Experiment-specific code (I/O, plotting,
-  setups) lives here or in src/, never in the packages.
+- examples/, validation/, tools/: the science that uses the packages. examples/ is the gallery of short tutorials,
+  validation/ the verification studies with their checks. Experiment-specific code (I/O, plotting, setups) lives here
+  or in src/, never in the packages.
 - notes/: the specifications and plans, one subfolder per subject (index in notes/README.md).
   models/traceable_energetics.tex specifies the models; energy_budget/energy.tex the energy budget;
   reference_state/ape_reference_state.tex specifies the algorithms for the reference state of available potential
   energy and records the decisions taken with the user (implementation plan and Python prototypes alongside);
-  experiments/experiment_plan.md is the plan of tutorials, verification tests and validation experiments in examples/.
+  experiments/experiment_plan.md is the plan of the gallery (examples/) and of the verification and validation studies
+  (validation/).
 
 ## MANAGING THE PACKAGES
 - CFAnelastics and CFCompressible are ClimFlows packages like the others: the rules for upstream ClimFlows packages
@@ -95,8 +97,8 @@ change in this repository.
 
 ## CURRENT WORK
 - The Lorenz reference state of available energy: all four milestones are done, for both models, and plotted by
-  tools/budget_figures.jl in examples/energy_budget (rising bubble) and examples/thermohaline_lock_exchange (ACE, heat
-  and salt all significant): 1, the sorted rearrangement with its certificate, the reference heights, the available
+  tools/budget_figures.jl in examples/thermohaline_lock_exchange (ACE, heat and salt all significant; the rising-bubble
+  example examples/energy_budget was removed on 2026-11-03): 1, the sorted rearrangement with its certificate, the reference heights, the available
   energy Π = Π₁ + Π₂ (AE, ACE = Π₁, APE = Π₂, notation of the energy notes); 2, the exact rearrangement
   (`ExactRearrangement`, a transportation simplex, src/numerics/transportation.jl), used by the examples; 3, ∂ₜP_* from
   the diabatic tendencies (src/reference_state/tendency.jl); 4, the budgets of ACE and APE, with the R terms in ∂ₜP_*.

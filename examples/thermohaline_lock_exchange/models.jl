@@ -54,16 +54,10 @@ an = AN2D((; physics..., buoyancy_scheme = ThermodynamicForcing(),
 models = (an = an, fc = fc)
 
 # AN2D: (ρ_R ϑ, ρ_R q) of the lock at rest
-fields = setup(an; θ = θ_lock, q = q_lock)
-state_an = initialize(an, fields)
+state_an = CFAnelastics.initialize(an; consvar = θ_lock, q = q_lock)      # the fluid carries θ: consvar = θ
 # FC2D: the same densities, (ρ, ρϑ, ρq) = (ρ_R, ρ_R ϑ, ρ_R q) at rest, rather than a density in hydrostatic balance with
-# the tracers of each column; the consvar of this fluid is the potential temperature
-state_fc = initialize(fc, fields; pref = 1e5)
-for j in axes(state_fc.m, 2), i in axes(state_fc.m, 1)
-    x, z = CFBoxes.cellpoint(domain, fc.dx, 1, i), CFBoxes.cellpoint(domain, fc.dz, 2, j)
-    ρ = ρ_background[i, j]
-    state_fc.m[i, j, 1], state_fc.m[i, j, 2], state_fc.m[i, j, 3] = ρ, ρ * θ_lock(x, z), ρ * q_lock(x, z)
-end
+# the tracers of each column
+state_fc = CFCompressible.initialize(fc; density = ρ_background, consvar = θ_lock, q = q_lock)
 states = (an = state_an, fc = state_fc)
 
 # the manipulated conversion needs a reference state ρ_R(z), p_R(z): AN2D has its own, FC2D takes that of AN2D (same grid)

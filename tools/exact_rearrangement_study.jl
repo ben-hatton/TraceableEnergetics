@@ -68,7 +68,11 @@ for Mz in (32, 64, 128)
     an_grid = AN2D((; physics..., domain = grid, boundary_conditions = conditions, buoyancy_scheme = ThermodynamicForcing(),
                     anelastic_reference = AnelasticReference(grid, space, ρ_grid[2, 2:end-1]; pref = 1e5), gauge_offset = 0.0))
     for model in (an_grid, fc_grid)
-        state = initialize(model, setup(an_grid; θ = θ_lock, q = q_lock); (model isa FC2D ? (; pref = 1e5) : (;))...)
+        ## the fluid carries θ, its conservative variable
+        state = model isa FC2D ?
+            CFCompressible.initialize(model; density = CFCompressible.balanced_density(model; consvar = θ_lock, q = q_lock, pref = 1e5),
+                                      consvar = θ_lock, q = q_lock) :
+            CFAnelastics.initialize(model; consvar = θ_lock, q = q_lock)
         sorted, exact = both_methods(model, state)
         @printf("  %s M_z = %3d: sort %.2e s, %d violations; exact %.2e s, %d pivots, %d passes, %d violations; underestimate of E_P - E_* by the sort %.2e of it\n",
                 nameof(typeof(model)), Mz, sorted.time, sorted.ref.column.certificate_violations, exact.time, exact.ref.column.pivots,

@@ -61,8 +61,10 @@ lorenz(model::FC2D) = CompressibleLorenzReference(model)
 θ(x, z) = T0 + z / Lz + 0.3 * sin(2π * x / Lx) * cos(π * z / Lz) + 0.1 * cos(4π * x / Lx + 1) * sin(2π * z / Lz)
 q(x, z) = q0 - 0.002 * z / Lz + 0.001 * cos(2π * x / Lx + 0.5) * cos(π * z / Lz)
 fields = (; consvar = θ, q, u = z -> 0.0, ψ = (X, Z) -> 0.0)
-make_state(model::AN2D) = initialize(model, fields)
-make_state(model::FC2D) = initialize(model, fields; pref = 1e5)
+make_state(model::AN2D) = CFAnelastics.initialize(model; fields.consvar, fields.q)
+make_state(model::FC2D) =
+    CFCompressible.initialize(model; density = CFCompressible.balanced_density(model; fields.consvar, fields.q, pref = 1e5),
+                              fields.consvar, fields.q)
 
 # the state, and the diabatic rates ρ Dϑ/Dt = σ_ϑ - ∇·J_ϑ, ρ Dq/Dt = -∇·J_q on the cells
 function state_and_rates(model)

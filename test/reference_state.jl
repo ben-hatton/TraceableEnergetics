@@ -539,8 +539,10 @@ function parcel_potential_energy(model::FC2D, ref)
 end
 
 # the state of a setup with the active tracers, at rest
-active_setup(model::AN2D) = initialize(model, (; consvar = θ_active, q = q_active, u = z -> 0.0, ψ = (X, Z) -> 0.0))
-active_setup(model::FC2D) = initialize(model, (; consvar = θ_active, q = q_active, u = z -> 0.0, ψ = (X, Z) -> 0.0); pref = 1e5)
+active_setup(model::AN2D) = CFAnelastics.initialize(model; consvar = θ_active, q = q_active)
+active_setup(model::FC2D) =
+    CFCompressible.initialize(model; density = CFCompressible.balanced_density(model; consvar = θ_active, q = q_active, pref = 1e5),
+                              consvar = θ_active, q = q_active)
 
 # The book: the reference state is computed once per session, and its diagnostics are recorded in data files, the
 # profiles on z, and read back. The background potential energy is ∫ρ (P - Π) dV, the integrated potential energy E_P of

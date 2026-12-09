@@ -1,5 +1,7 @@
 # Tests of the diagnostics and outputs of either model, with the models of the AnelasticTests and CompressibleTests
 # modules. Included in test/runtests.jl.
+using NCDatasets: NCDataset
+using CFBoxes: Cell, alloc, interior
 
 # bytes allocated by a second call of f(args...), the arguments being concrete
 allocated(f, args...) = (f(args...); @allocated f(args...))
@@ -131,15 +133,16 @@ end
 end
 
 # for either model, an IntegralSeries keeps at every call the integral over the box of each cell diagnostic and the value
-# of each number, skipping fields on the faces, and saves them for read_series; Thinned passes on every n-th call, from
-# the first
+# of each number, skipping fields on the faces, and saves them for read_series, in NetCDF or JLD2 from the extension of
+# its file (NetCDF with long names and units); Thinned passes on every n-th call, from the first
 @testset "time series and thinned outputs, $M" for (M, T) in (("AN2D", AnelasticTests), ("FC2D", CompressibleTests))
     model = T.make_model(boundary = (Bounded, Bounded), walls = T.forced_box)
     state = T.make_state(model)
     dstate, scratch = T.evaluate(T.tend!, model, state)
     book, dir = diagnostics(model), mktempdir()
     series = IntegralSeries(model, (:ρK, :integrated_kinetic_energy, :u); file = joinpath(dir, "series.jld2"))
-    outputs = Outputs(series, Thinned(DataFile(joinpath(dir, "thinned.nc"), model, (:u,)), 2))
+    series_nc = IntegralSeries(model, (:ρK, :integrated_kinetic_energy, :u); file = joinpath(dir, "series.nc"))
+    outputs = Outputs(series, series_nc, Thinned(DataFile(joinpath(dir, "thinned.nc"), model, (:u,)), 2))
     foreach(t -> outputs(model, state, dstate, scratch, book, t), (0.0, 0.5, 1.0))
     close(outputs)
     session = open(book; state, dstate, scratch, model)
@@ -150,6 +153,52 @@ end
     @test !haskey(series.values, :u)
     saved = read_series(joinpath(dir, "series.jld2"))
     @test saved.times == series.times && saved.values == series.values
+    saved_nc = read_series(joinpath(dir, "series.nc"))
+    @test saved_nc.times == series.times && saved_nc.values == series.values
+    NCDataset(joinpath(dir, "series.nc")) do ds
+        @test ds["ρK"].attrib["units"] == "J m⁻¹"                     # J m⁻³ integrated over the box, per unit length
+        @test ds["ρK"].attrib["long_name"] == "integral over the box of kinetic energy density ρ K"
+        @test ds["integrated_kinetic_energy"].attrib["units"] == "J m⁻¹"
+    end
+    @test TraceableEnergetics.integrated_units("K") == "K m²" && TraceableEnergetics.integrated_units("1") == "m²"
+    @test_throws ArgumentError IntegralSeries(model, (:ρK,); file = joinpath(dir, "series.csv"))
     @test read_diagnostic(joinpath(dir, "thinned.nc"), :u)[2] == [0.0, 1.0]
     close(session)
+end
+
+# for either model, diagnostics of the user's own (`entries`): a field on the cells built from another diagnostic, and
+# a number, computed by the book and recorded by every output with the same `entries`; the outputs also take the
+# diagnostics of a reference state
+@testset "own diagnostics, $M" for (M, T) in (("AN2D", AnelasticTests), ("FC2D", CompressibleTests))
+    model = T.make_model(boundary = (Bounded, Bounded), walls = T.forced_box)
+    state = T.make_state(model)
+    dstate, scratch = T.evaluate(T.tend!, model, state)
+    speed_array = alloc(Float64, model.mgr, model.domain, (Cell(), Cell()))
+    entries = (; speed = entry("speed √(2K)", "m s⁻¹", (Cell(), Cell()),
+                               kinetic_energy -> (speed_array .= sqrt.(2 .* kinetic_energy); speed_array)),
+                 doubled_energy = entry("twice the integral of ρK", "J m⁻¹", (),
+                                        integrated_kinetic_energy -> 2 * integrated_kinetic_energy))
+    @test diagnostic_info(model; entries).speed == (; long_name = "speed √(2K)", units = "m s⁻¹", location = (Cell(), Cell()))
+    @test !haskey(diagnostic_info(model), :speed)
+    book, dir = diagnostics(model; reference = test_reference(model), entries), mktempdir()
+    names = (:speed, :doubled_energy, :w)
+    video, series = DiagnosticVideo(model, :speed; entries), IntegralSeries(model, names; entries)
+    outputs = Outputs(DataFile(joinpath(dir, "own.nc"), model, names; entries), video, series)
+    outputs(model, state, dstate, scratch, book, 0.0)
+    close(outputs)
+    session = open(book; state, dstate, scratch, model)
+    speed = sqrt.(2 .* CookBooks.get(session, :kinetic_energy))
+    energy = CookBooks.get(session, :integrated_kinetic_energy)
+    @test read_diagnostic(joinpath(dir, "own.nc"), :speed)[1][:, :, 1] ≈ speed
+    @test read_diagnostic(joinpath(dir, "own.nc"), :doubled_energy)[1] ≈ [2 * energy]
+    @test video.frames[1] ≈ interior(model.domain, speed) && video.units == "m s⁻¹"
+    @test series.values[:speed][1] ≈ sum(interior(model.domain, speed)) * model.dx * model.dz
+    @test series.values[:doubled_energy][1] ≈ 2 * energy
+    @test diagnostic_coordinates(model, :speed; entries) == diagnostic_coordinates(model, :kinetic_energy)
+    close(session)
+    # a video of a diagnostic of the reference state
+    lorenz = M == "AN2D" ? AnelasticLorenzReference(model, SortedRearrangement()) : CompressibleLorenzReference(model, SortedRearrangement())
+    ape = DiagnosticVideo(model, :APE; reference_state = lorenz)
+    Outputs(ape)(model, state, dstate, scratch, diagnostics(model; reference = test_reference(model), reference_state = lorenz), 0.0)
+    @test size(ape.frames[1]) == size(interior(model.domain, speed)) && all(>=(0), ape.frames[1])
 end

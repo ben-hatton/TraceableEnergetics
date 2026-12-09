@@ -4,7 +4,7 @@ Plan of the tutorials, verification tests and validation experiments of Traceabl
 
 ## Overview
 
-The plan below has 40 experiments in nine groups, 17 of them high priority, run from 23 example scripts; most are checked against an exact discrete answer rather than by eye.
+The plan below has 40 experiments in nine groups, 17 of them high priority, run from 23 studies in validation/, beside a gallery of 9 examples in examples/; most are checked against an exact discrete answer rather than by eye.
 
 **What the code does.** FC2D (CFCompressible) and AN2D (CFAnelastics) are energy-consistent finite-volume models of a binary fluid in a 2D box on a C-grid. They share every kernel except mass conservation and pressure. FC2D advances (ρ, ρϑ, ρq, u, w); AN2D advances (ρ\_Rϑ, ρ\_Rq, u, w) under ∇·(ρ\_R u) = 0 with a Poisson solve. Both use the thermodynamic form of the momentum forcing, three vortex-force schemes (`VortexEnergyCons`, `VortexEnstrophyCons`, `VortexEnergyEnstrophyCons`), Stokes viscosity, and `ThermoFluxConsistent` or `ThermoFluxDowngradient` tracer fluxes. Walls can be free-slip, no-slip, moving or stressed, with flux, value or heat-flux tracer conditions. Time stepping is RK4 (or Kinnmark–Gray), with Δt fixed at the start of each output slice from a CFL bound. TraceableEnergetics adds model-independent setups, the energy budget, the Lorenz reference state (AE = ACE + APE) with its budgets, and outputs (NetCDF/JLD2, integral series, videos).
 
@@ -16,7 +16,7 @@ The plan below has 40 experiments in nine groups, 17 of them high priority, run 
 2. Linearise `tendencies!` about a base state on a small grid and take the eigenvalues of the Jacobian (W4). This gives the discrete dispersion relation and growth rates without deriving them.
 3. Refine space and time separately (N2).
 
-Every experiment lives in examples/ as a Literate script that a user can run interactively; related experiments share a script (see Where each experiment lives). An agent implementing the plan starts with the Implementation guide for agents, near the end.
+The scripts are of two kinds, as in Oceananigans.jl (decided with the user, 2026-11-03). examples/ is a gallery of a few short tutorials, each a phenomenon that shows a feature of the code, read in order by a new user, with no tests. validation/ holds every experiment of this plan: verification studies with tolerances and a `@testset`, related experiments sharing a script. Both are Literate scripts that a user can run interactively (see Where each experiment lives). An agent implementing the plan starts with the Implementation guide for agents, near the end.
 
 | ID | Experiment | Main thing tested | Models | Reference value | Priority |
 | --- | --- | --- | --- | --- | --- |
@@ -63,7 +63,7 @@ Every experiment lives in examples/ as a Literate script that a user can run int
 
 ## Tutorials (T1–T4)
 
-Each tutorial should end in assertions, so it doubles as a smoke test; the repo already has most of the pieces in examples/.
+T1–T4 are checks of the pieces every user needs: they live in validation/ and end in assertions. What they demonstrate is taught by the gallery of examples/ (column\_diffusion for T1, internal\_gravity\_wave for T4, rising\_bubble for T2 and T3).
 
 ### T1 · Building both models from one recipe
 
@@ -72,6 +72,21 @@ Each tutorial should end in assertions, so it doubles as a smoke test; the repo 
 - **Expected:** momentum tendencies at round-off (the canonical-setup bound, 100 eps c\_p0 T0/Δ); after 10³ steps |u| stays at round-off; mass, ∫ρθ, ∫ρq and E constant to round-off; `tendencies!` allocates 0 bytes on a serial manager.
 - **Then:** the same script with `NonlinearBinaryFluid(:entropy, …)`, to show that setups are independent of the model and the entropic variable. Stay in Float64: the code is designed for it, and other float types are untested (N3).
 - **Pertinence:** examples/kelvin\_helmholtz/run.jl already shows every piece, but mixes model building with a physics experiment and checks nothing.
+- **Done (2026-11-02), validation/rest\_state/run.jl** (written as examples/tutorials/build\_models, moved on 2026-11-03). Change of setup: k\_T = k\_q = 0. With diffusion the linear θ profile is not steady between insulating walls. In FC2D the conduction drives a real expansion flow, |w| ≈ 9×10⁻⁸ m s⁻¹ after 100 steps (α\_T k\_T ∂θ/∂z ≈ 4×10⁻⁸ m s⁻¹). With entropy as consvar, ∫ρs grows by entropy production (relative change 2×10⁻⁸). Measured over 10³ steps of Δt = 5×10⁻⁴ s, 32×16:
+
+  | Model, consvar | max\|du\| at t = 0 [m s⁻²] (bound 8.0×10⁻⁷) | max\|u\| after 10³ steps [m s⁻¹] | drift of E | drift of mass, ∫ρϑ | bytes |
+  | --- | --- | --- | --- | --- | --- |
+  | AN2D, θ | 1.1×10⁻²¹ | 5×10⁻²² | 0 | 0, 0 | 0 |
+  | AN2D, s | 4.3×10⁻¹⁹ | 2×10⁻¹⁹ | 0 | 0, 0 | 0 |
+  | FC2D, θ | 3.2×10⁻⁹ (1.5×10⁻⁷ before the fix below) | 3.0×10⁻¹¹ | 4.0×10⁻¹³ | 5.2×10⁻¹⁵, 6.5×10⁻¹⁵ | 0 |
+  | FC2D, s | 5.1×10⁻⁹ | 4.2×10⁻¹¹ | 1.6×10⁻¹⁴ | 1.0×10⁻¹⁴, 6.2×10⁻¹⁵ | 0 |
+
+  Before the fix below, FC2D's initial momentum tendency was 30 times larger with θ than with s, within the bound by a factor of 5 only. Diagnosed (2026-11-02):
+  - **Size of the terms.** The forcing −(δconjvar ϑ̄ + δμ q̄ + δB)/Δz, with B = h − conjvar ϑ − μq, is a difference of terms of size Cp0 T ≈ 1.1×10⁶ J kg⁻¹ with θ (conjvar = π ≈ Cp0), against ≈ 10⁴ with s (conjvar = T, s ≈ 40 J kg⁻¹ K⁻¹). Its Float64 value is therefore a staircase in ρ, with steps of 10⁻⁹–10⁻⁷ m s⁻² for θ and 3×10⁻¹¹ for s.
+  - **The root solver.** On that staircase the secant of CFCompressible's `balanced_column` never meets its stopping rule (`f1 == f0` or a step ≤ 4 eps). It returns its 50th iterate, which leaves a residual forcing of up to 1.5×10⁻⁷ m s⁻². The exact (BigFloat) forcing of the same Float64 column agrees, so the column really is unbalanced by that much.
+  - **ClimFluids is accurate.** Its functions are accurate to about an ulp in Float64 (h(p, θ, q) to 0.5 ulp, B to 0.3 ulp), and `@fastmath` changes nothing measurable.
+  - **Fixed (with the user's permission), CFCompressible branch traceable-energetics.** `balanced_column` now uses `bracketed_root`: secant iterations until the root is bracketed, then bisection down to adjacent floats. CFCompressible's test/box2d.jl tests it: the balanced θ column has |dw| < 4 eps Cp0 T0/Δz, which the old secant fails at 1.1×10⁻⁷. AN2D has no counterpart (its reference is integrated by the trapezoidal rule).
+  - **After the fix**, max|du| at t = 0 in FC2D with θ is 3.2×10⁻⁹ m s⁻² (from 1.5×10⁻⁷), the level of s (5.2×10⁻⁹).
 
 | Choice | Options in the code | Used in examples |
 | --- | --- | --- |
@@ -112,6 +127,22 @@ Each tutorial should end in assertions, so it doubles as a smoke test; the repo 
 - **Checks:** (1) the FC rest state stays at rest to round-off over 10³ steps; (2) the background buoyancy b = g(ρ\_R v(P\_R, θ, q) − 1) of AN2D vanishes; (3) P\_FC(z) − P\_R(z) per level; (4) 𝒰\_FC and 𝒰\_AN of the same rest state agree, since 𝒰\_AN is 𝒰\_FC with (ρ, P) → (ρ\_R, P\_R).
 - **Expected:** (1) round-off. (2)–(3) differ from zero at O(Δz²): FC2D balances the discrete thermodynamic forcing, while AN2D integrates ∂p\_R/∂z = −g ℑ\_z ρ\_R by the trapezoidal rule. Confirm with 16, 32 and 64 levels. This residual is horizontally uniform, so the AN pressure absorbs it and nothing moves.
 - **Pertinence:** high. Every FC/AN comparison depends on it; a mismatch shows up as spurious initial ACE, or as FC–AN differences that do not shrink with c (A2). Route (c) ties the anelastic reference directly to your APE work.
+- **Done (2026-11-02), validation/reference\_state/run.jl** (written as examples/tutorials/reference\_state, moved on 2026-11-03). Rest state θ = T0 + 1 K z/L\_z, q = q0 − 0.002 z/L\_z, k\_T = k\_q = 0 (as T1). The grids have 4 columns, since the state is horizontally uniform.
+  - **Route (c).** ρ\_R = 1/v\_\* with v\_\* = −g/∂\_zP\_\*, and p\_R anchored to P\_\*(z0) (agreed with the user).
+  - **Route (b).** μ = 50 Pa s and 6 s of relaxation take K from 4.1×10⁻² to 4×10⁻⁹ J m⁻¹.
+  - **(1)** max|u| = 8×10⁻¹¹ m s⁻¹ after 10³ steps (bound 4×10⁻⁷).
+  - **(2), (3)** Second order on 8–128 levels, fitted order 1.96. Max|ΔP| is 4.3×10⁻⁴, 1.1×10⁻⁴, 2.8×10⁻⁵, 8.4×10⁻⁶ and 1.8×10⁻⁶ Pa; max|b| is 4.3×10⁻⁹ … 1.8×10⁻¹¹ m s⁻².
+    - Before the fix of `balanced_column` (see T1), ΔP stopped falling at 1–3×10⁻⁵ Pa on 64 and 128 levels. That was first taken for a round-off floor, but it was the residual of the secant's arbitrary last iterate.
+    - The round-off floor of the balance, Mz ρ0 eps c\_p0 T0 (3×10⁻⁵ Pa on 128 levels), is a bound the column can approach, and it is not reached here.
+  - **(4)** Holds to round-off (≤ 1.2×10⁻¹⁶ relative per cell), not O(Δz²). At fixed density, P = h − p/ρ is stationary in p (∂P/∂p = v − 1/ρ = 0), so the pressure difference enters only at second order, ≈ α\_p v Δp²/2.
+  - **Routes compared (16 levels).**
+    - (b) agrees with (a) to 1.8×10⁻¹⁰ in ρ\_R.
+    - (c) of the rest state differs from (a) by 3.4×10⁻⁸ in ρ\_R, and P\_\*(z0) − pref = 0.033 Pa. Both are O(Δz²) conventions of the reference state:
+      - P\_\* at a cell centre is a cubic through the slot edges, about g Δz² ∂\_zρ/8 from the pressure at mid-mass;
+      - FC2D anchors pref by extrapolating its cell-centre pressures, while P\_\*(z0) is the weight of the column.
+    - The slot pressures and volumes themselves match FC2D's cells to 5×10⁻⁵ Pa and 5×10⁻¹¹.
+    - The background buoyancy is 1.1×10⁻⁹ m s⁻² about (a), 2.1×10⁻⁹ about (b) and 6.7×10⁻⁷ about (c). For (c) it is second order (fitted 2.00).
+  - The stirring of (b) sets only velocities, so the stirred state has the parcels of the rest state, and its (c) is that of the rest state.
 
 *References:* reference states for anelastic models, [Bannon 1996, anelastic](https://doi.org/10.1175/1520-0469%281996%29053%3C3618:OTAAFA%3E2.0.CO;2); why the reference profile matters for energy conservation, [Brown, Vasil & Zweibel 2012](https://doi.org/10.1088/0004-637X/756/2/109).
 
@@ -138,6 +169,14 @@ On a uniform C-grid, a mode of wavenumber k is seen by the centred operators as
 - **Expected:** decay rates equal the discrete ones to the RK4 error, and the continuum ones to O(Δz²). The mean rise U²/(4c\_p0) (6×10⁻⁷ K for U = 0.1 m s⁻¹) is exact, because energy is conserved; the cos 2kz amplitude matches at O(Δz²). FC2D adds a small expansion flow, w ≈ α\_Tκ∂\_zθ, so it agrees to O(α\_T A).
 - **Tests:** tracer and momentum fluxes, wall closures, ρε, the return of dissipation as heat (σ\_ϑ), and closure of ∫(ρK + 𝒰).
 - **Pertinence:** high. It is the cheapest way to pin every irreversible operator, and a natural test/ entry.
+- **Done (2026-11-03), validation/exact\_diffusion/run.jl.** Column 4×32, L\_x = 1 m, L\_z = 0.5 m; k\_T = 1.5×10⁻³, k\_q = 10⁻³, ν = 10⁻³ m² s⁻¹ (μ = 1 Pa s), consistent flux laws (the down-gradient laws return no dissipation as heat in AN2D); A = 0.1 K, B = 10⁻³, U = 0.1 m s⁻¹; Δt = 0.1 s (AN2D, diffusive limit 0.103 s) and 5×10⁻⁴ s (FC2D, acoustic limit 6.2×10⁻⁴ s); t = 10 s (quick: 2 s), about 2 min for either. Modes n = 1 and n = Mz/4 (θ only), cos(kz) with insulating free-slip walls and sin(kz) with `Value(T0)`, `Value(q0)` and `NoSlip`. Values below are from the full run; all 28 checks pass in both variants.
+  - **Change of setup: g = 10⁻⁶ m s⁻².** At g = 0, `balanced_density` returns a uniform column: its root finder starts from ρ and ρ(1 + gΔz/c²), which coincide, so FC2D would start with |dw/dt| ≈ 10⁻² m s⁻² (Gaps).
+  - **AN2D, every mode against R(z)ⁿ:** 2×10⁻¹⁵ (u) to 3×10⁻¹¹ (θ, round-off of θ ≈ T0 against A). The cos q mode (4×10⁻¹¹) also carries barodiffusion, bounded by Γρ0gL\_z/B = 1.9×10⁻¹⁰.
+  - **RK4 resolved:** on n = 8 (z ≈ −0.36), AN2D departs from exp(−κk̂²t) by 6.8×10⁻⁴ after 10 steps, R(z)ⁿ's prediction, while it matches R(z)ⁿ to 1×10⁻¹¹.
+  - **FC2D:** 1.3×10⁻⁸ (cos θ), 2×10⁻⁸ (cos q), 4.7×10⁻⁶ (sin θ), 1.4×10⁻⁴ (sin q), 1×10⁻¹⁰ (u), within the expansion bound 2α a κk̂²t (2.4×10⁻⁵ for θ, 6.3×10⁻⁴ for q). With insulating walls FC2D is two to four orders of magnitude closer than this bound; with walls of fixed value, it is within a factor of 4 of it.
+  - **Continuum:** the n = 1 decay is off exp(−κk²t) by κk²t (kΔz)²/12, 3–5×10⁻⁴, as predicted.
+  - **Heating (c):** the rise of the mass-weighted mean θ (3.41×10⁻⁷ K at t = 10 s) matches U²/(4c\_p0)(1 − R²ⁿ) to 3×10⁻¹³ K (AN2D) and 1.4×10⁻¹² K (FC2D), i.e. a few ulps of T0. It is off the continuum by 7.7×10⁻⁴ ≈ (kΔz)²/12 = 8.0×10⁻⁴. The cos 2kz amplitude is off the continuum by 2.4×10⁻³ at t = 10 s (4.8×10⁻³ ≈ (2kΔz)²/8 at t = 2 s).
+  - **Energy:** |ΔE| = 1.1×10⁻⁷ (AN2D) and 2.8×10⁻⁶ J m⁻¹ (FC2D), against 0.68 J m⁻¹ of kinetic energy dissipated. This is round-off: E ≈ −5×10⁴ J m⁻¹ is a difference of enthalpies of size M c\_p0 T0 ≈ 5.6×10⁸ J m⁻¹, so each step rounds E by about eps M c\_p0 T0 ≈ 1.2×10⁻⁷ J m⁻¹. At rest, FC2D drifts by ±10⁻⁶ J m⁻¹ in 4000 steps with no diffusion at all; AN2D is rounded once by −7×10⁻⁹ J m⁻¹ (the conduction along the adiabatic gradient that g sets up is below an ulp of θ) and is then constant. The check bounds |ΔE| by 10√N eps M c\_p0 T0.
 
 *References:* verification against exact solutions, [Roache 2002](https://doi.org/10.1115/1.1436090) and [Oberkampf & Roy 2010](https://doi.org/10.1017/CBO9780511760396).
 
@@ -163,12 +202,25 @@ so the relative energy lost over a time T is about Tω⁶Δt⁵/72: one order hi
 - **Run:** inviscid, non-diffusive runs whose frequency content is known. (a) A superposition of a few W1 gravity modes (AN2D) or W2 acoustic modes (FC2D): each mode should lose Tω⁶Δt⁵/72 of its energy, so both the slope and the prefactor are predicted. (b) A smooth nonlinear flow, the N6 cellular flow with a weak θ perturbation, for a few turnover times. Record E(t) − E(0) − ∫(wall input) dt at several Δt and expect slope 5. Avoid shear layers and bubbles here: their cascade to the grid scale keeps raising the fastest resolved frequency, so the prefactor drifts during the run. In FC2D at `cfl = 0.9`, the fastest acoustic modes have y up to 0.9√8 ≈ 2.55, so RK4 multiplies their amplitude by about 0.53 per step: the time scheme filters the shortest sound waves, and that numerical sink appears in the energy budget.
 - **Precision ladder:** the code is designed for Float64, and it is not yet known what works in Float32 or BigFloat. Finding out is a first job: try a short run in each, record what fails and where, and where a run works check that the semi-discrete residual scales with eps(F). One obstacle is known: AN2D's Poisson solver uses FFTW, which supports only Float32 and Float64.
 - **Pertinence:** high. It turns "conserves energy" into a quantitative statement about each error source.
+- **Done (2026-11-03), validation/convergence/run.jl and float\_types.jl.** All checks pass (30 quick, 43 full), about 3.5 min for either variant; float\_types.jl takes 2 min. 32×16, L\_x = 1 m, L\_z = 0.5 m, inviscid, non-diffusive, linear equation of state (α\_TT = γ = 0). Changes of setup and of measure, agreed with the user:
+  - **Measure.** The book's E = ∫ρ(K + P) cannot see these drifts: it is a difference of enthalpies of size M c\_p0 T0, so each step rounds it by about eps M c\_p0 T0 ≈ 10⁻⁷ J m⁻¹, the energy of a wave of 10⁻³ m s⁻¹ is 10⁻⁴ J m⁻¹, and the losses at y = 0.1 are 10⁻⁶ of that. Each mode is measured by its own energy instead. With a linear equation of state, c\_p0∫ρθ dV is a linear invariant (conserved exactly by RK4), and E without it has a closed form free of the cancellation: K + ∫ρ\_R v0 α\_T (p\_R − p0) θ dV for AN2D, K + ∫ρ(v\_θ − v)²/(2v0α\_p) dV + g∫ρz dV for FC2D (v\_θ = v(p0, θ, q)). It agrees with the book's E to 2×10⁻¹⁰ J m⁻¹ where the drift is large.
+  - **AN2D modes are exact discrete eigenvectors**: α\_p = 0 and ρ\_R = ρ0 uniform, so b = gα\_T(θ − T0) exactly. With the compressible fluid and ρ\_R from FC2D, ρ\_R varies by 5×10⁻³ over the column and the quadratic wave energy oscillates by 2.6×10⁻³, which hides the small losses. Their frequency is that of the C-grid, ω = N cos(k\_zΔz/2) k̂\_x/|k̂| (b averaged onto the w-faces, w onto the cells), measured to 5×10⁻⁶ on four modes. Amplitude w = 10⁻⁴ m s⁻¹: at 10⁻³ the loss is off by (k\_zξ)²/10, 2×10⁻² for the mode (1, 2), from the nonlinear terms.
+  - **FC2D modes** at g = 10⁻⁶ (as N1), ε = 10⁻⁵, ω = c|k̂| exactly.
+  - **(a) Linear modes, against |R(iy)|²ⁿ − 1** (full run, 4 periods for AN2D, 8 for FC2D): AN2D (1, 1), (2, 1), (1, 2) for y = 0.05–1.6, to 3×10⁻⁶–2×10⁻⁴ (1.2×10⁻³ and 5.6×10⁻³ at y = 0.05, where the loss, 10⁻⁷, nears the round-off of the state); FC2D (1, 1) for y = 0.05–0.2 and (8, 8) for y = 0.4–1.6, to 3×10⁻⁴ (y ≤ 0.1, the same floor) and down to 7×10⁻¹⁰ (y = 1.6). The fitted slopes match those of the predictions to 0.01. y = 1.6 is skipped for the mode (1, 2): there NΔt > 2.83, beyond RK4's stability, and the round-off excites the fastest mode.
+  - **The model's E loses only part of the wave energy (AN2D).** E/wave = 0.51, 0.47, 0.42 at y = 0.4, 0.8, 1.6. RK4's damping of θ′ conserves ∫ρθ dV but changes the distribution of θ, as mixing would: the potential energy of the damped wave goes into the background. The Lorenz reference state of the (1, 1) mode at y = 0.8, w = 10⁻³ m s⁻¹: the wave energy falls by 1.23×10⁻⁵ J m⁻¹, K + AE by 1.13×10⁻⁵ (AE of the discrete parcels of a 32×16 grid differs from the quadratic APE by up to 20%), and BPE rises by 5.5×10⁻⁶, so that E falls by 5.8×10⁻⁶. In FC2D's acoustic modes (θ uniform) the model's E is the wave energy.
+  - **FC2D at `cfl = 0.9`:** the shortest acoustic mode, sin(πx/Δx) cos((Mz − 1)πz/L\_z), has y = 2.538 (limit 0.9√8 = 2.546) and loses amplitude by a factor 0.526150 per step, |R(iy)| = 0.526150.
+  - **(b) Cellular flow** (U = 10⁻² m s⁻¹, δθ = 0.1 K, g = 10, one turnover, 50 s). The plan expected slope 5; it is 4, the order of RK4's global error, since for a nonlinear flow the local error is not a pure phase error. Fitted order 4.04 over Δt = 1, 2, 4 s (|ΔE|/K(0) = 3.7×10⁻⁹, 6.2×10⁻⁸, 9.9×10⁻⁷). Over three turnovers the slope rises to 4.6, as the cells draw θ into filaments and the flow's frequency content rises (the drift at Δt = 4 s grows 460-fold from one turnover to three). Below Δt = 1 s the drift reaches a floor of about 10⁻¹⁰ K(0), independent of Δt. FC2D (time step set by sound, the flow's own y ≈ 10⁻⁵): |ΔE|/K ≤ 7×10⁻¹⁰, below the bound Ma² = 10⁻⁷ of its acoustic transient.
+  - **(c) Round-off floor of the semi-discrete budget** at t = 0 of the cellular state: 1–7×10⁻¹² W m⁻¹ on 16×8, 32×16 and 64×32, below eps Σ|∂ₜ(ρP)|ΔV √N (1–4×10⁻¹¹), i.e. 0.3–0.5 eps of the terms that cancel.
+  - **Float types (float\_types.jl, exploratory):**
+    - FC2D runs in Float32, Float64 and BigFloat (BigFloat on `PlainCPU`: `VectorizedCPU` holds hardware floats only). Its budget residual is 0.32, 0.42 and 0.36 eps(F) of Σ|∂ₜ(ρP)|ΔV: it scales with eps(F).
+    - But in Float32 the rest state is not at rest: the forcing is a difference of terms of size c\_p0 T0, resolved to eps(F) c\_p0 T0/Δz = 4.3 m s⁻² (g = 10), and the balanced rest state accelerates at 1.8 m s⁻² (3×10⁻⁹ in Float64, 3×10⁻⁷⁰ in BigFloat, the same 0.4 of the resolution). FC2D in Float32 is meaningless for this fluid: this is where its precision loses meaning.
+    - AN2D fails in Float32 at the first call of `tendencies!`: "FFTW plan applied to output with wrong memory alignment" (CFAnelastics src/poisson.jl:457, registered 0.1.4; the unreleased "Poisson fix for Float32" in ~/.julia/dev/CFAnelastics is not tried here). In BigFloat it fails at `AN2D(...)`: the Poisson solver reinterprets BigFloat as Complex{BigFloat} (poisson.jl:186), and FFTW has no BigFloat.
 
 *References:* energy behaviour of non-symplectic Runge–Kutta methods, [Hairer, Lubich & Wanner 2006](https://doi.org/10.1007/3-540-30666-8).
 
 ### N4 · Manufactured solutions
 
-- **How, without touching the packages:** a wrapper type in examples/ holding the model and a source S(x, z, t), whose `CFTimeSchemes.tendencies!` calls the model and adds S to the interior of `dstate`, forwarding `update!` and the CFL bound. For AN2D, take momentum sources as a discrete curl, ρ\_R S = curl χ, so they need no projection.
+- **How, without touching the packages:** a wrapper type in validation/convergence holding the model and a source S(x, z, t), whose `CFTimeSchemes.tendencies!` calls the model and adds S to the interior of `dstate`, forwarding `update!` and the CFL bound. For AN2D, take momentum sources as a discrete curl, ρ\_R S = curl χ, so they need no projection.
 - **Fields:** θ = T0 + a sin(2πx/L\_x) cos(πz/L\_z) cos t, q likewise, and (u, w) from a streamfunction compatible with the walls; sources by Symbolics.jl.
 - **Expected:** p = 2 in space for every field, including the vortex force, B, K and the barodiffusive flux.
 - **Pertinence:** medium. It is the only test of all nonlinear terms at once ([Roy et al. 2004](https://doi.org/10.1002/fld.660)), but costs the wrapper and symbolic sources.
@@ -218,6 +270,12 @@ differs from it by a relative N²m²/(c²K⁴) ≈ 10⁻⁷ here, plus density-s
 - **Expected (discrete):** k → k̂, m → m̂, and an averaging factor from the vertical staggering. Buoyancy lives at cell centres and w on z-faces, a Lorenz-type placement, so the leading guess is ω² = N² cos²(mΔz/2) k̂²/(k̂² + m̂²), with a zero-frequency computational mode at mΔz = π. The exact factor depends on how `ThermodynamicForcing` averages ϑ∇h\_ϑ to faces: confirm it with W4 rather than trusting this formula ([Thuburn & Woollings 2005](https://doi.org/10.1016/j.jcp.2004.08.018); for general equations of state, [Thuburn](https://doi.org/10.1002/qj.2971)).
 - **Measure:** project w onto cos(kx) sin(mz) every \~T/20 and fit frequency and decay over ≥ 20 periods. Repeat for m = π/L\_z … π/Δz.
 - **Pertinence:** high. It is the first test of the buoyancy coupling, and the 2Δz computational mode matters for mixing studies. To see a real FC–AN difference, reduce c (W4 or A2), and compare against the anelastic analyses of [Brown, Vasil & Zweibel 2012](https://doi.org/10.1088/0004-637X/756/2/109) and [Davies et al. 2003](https://doi.org/10.1256/qj.02.1951).
+- **Gallery 2, examples/internal\_gravity\_wave (2026-11-04), first measurements.** 32×16, L\_x = 1 m, L\_z = 0.5 m, α\_TT = γ = 0, ∂\_zθ = 5 K m⁻¹, μ = 10⁻³ Pa s, k\_T = k\_q = 0; AN2D about FC2D's rest density (T4 route (a)); mode (k, m) = (2π/L\_x, π/L\_z), w₀ = 10⁻⁴ m s⁻¹, three periods (270 s), outputs every 2 s, frequency from zero crossings. N² from ClimFluids at p\_R, column mean (it varies by 0.5 % as 1/v).
+  - Against ω = N cos(mΔz/2) k̂/(k̂² + m̂²)^½: AN2D −1.6×10⁻⁶, FC2D +1.6×10⁻⁶; both −4.8×10⁻³ from the continuum (the averaging factor). The leading guess of the discrete relation holds to this level.
+  - **FC2D above AN2D by 3.3×10⁻⁶: RK4's phase error in AN2D (diagnosed 2026-11-04).** AN2D steps at Δt = 2 s (`dt_max`), y = ωΔt = 0.14, and RK4 lowers the frequency by y⁴/120 = 3.25×10⁻⁶; FC2D's acoustic step (0.88 ms) makes its error negligible. AN2D at Δt = 2, 1, 0.5, 0.25 s: ω\_AN/ω\_FC − 1 = −3.25×10⁻⁶, −2.15×10⁻⁷, −2.4×10⁻⁸, −1.2×10⁻⁸, against −y⁴/120 = −3.25×10⁻⁶, −2.03×10⁻⁷, −1.3×10⁻⁸, −8×10⁻¹⁰. Converged, FC/AN − 1 = −5.9×10⁻⁸, against −3.1×10⁻⁸ from the quartic gravity branch of a fluid of uniform N and c (on k̂, m̂): same sign and order, at the resolution of this measurement.
+  - **The example's agreement with the grid formula (±1.6×10⁻⁶) is a cancellation.** Zero crossings of 2 s samples bias the measured ω by +4.4×10⁻⁶ in both models (AN2D at Δt = 0.125 s: +1.6×10⁻⁶ with 2 s samples, −2.75×10⁻⁶ with 0.5 s and 0.125 s samples). Converged in Δt and sampling, both models are 2.75×10⁻⁶ below ω = N̄ cos(mΔz/2) k̂/|k̂| with N̄² the column mean. Weighting N² by the mode's energy (sin²(mz) on the w-faces) accounts for −1.1×10⁻⁶ of it; the remaining −1.7×10⁻⁶ is not diagnosed (the non-uniform ρ\_R, the averaging factor of the formula): for W4.
+  - **The example cut back to its story (user, 2026-11-05).** A gallery example shows its phenomenon at the level a new user needs; the measurements above (RK4's phase error against −(ωΔt)⁴/120, the bias of sparse sampling, FC/AN − 1 against the quartic, the sound frequency, the −2.8×10⁻⁶ offset from the formula) become checks of validation/linear\_modes. The example keeps AN2D's `dt_max` = 0.25 s and outputs every 0.5 s (one sentence on RK4), prints both models against the grid (−3×10⁻⁶) and the continuum (−0.48 %), and adds two videos: w in both models side by side (`DiagnosticVideo`, `Thinned`), and w\_FC − w\_AN over the first 0.05 s, made with Makie's `record` from the data files.
+  - FC2D's sound (0.25 s at 0.5 ms): w\_FC − w\_AN lies almost entirely in the acoustic mode cos(kx) sin(2mz) (rms 3.3×10⁻⁹ m s⁻¹, other low modes ≤ 5×10⁻¹¹), oscillating between 0 and 5.3×10⁻⁹ m s⁻¹, i.e. sound of amplitude 2.7×10⁻⁹ about an offset of the same size. Its frequency is 443.07 s⁻¹ against c(k̂² + (2m)̂²)^½ = 443.08 s⁻¹, c² from ClimFluids' `sound_speed2` (c = 31.71 m s⁻¹). Why this mode, and the offset, are not diagnosed (A3 measures spurious acoustic energy).
 
 ### W2 · Acoustic mode and the sound speed (FC2D)
 
@@ -251,7 +309,7 @@ Both requested instability tests are sound, but each needs a box sized to the ri
 
 ### I1 · Kelvin–Helmholtz growth rate and the Ri = 1/4 cut-off
 
-- **Profile:** `kelvin_helmholtz` sets u = U tanh((z − L\_z/2)/δ) with U = Δu/2, and a θ step of the same thickness δ (Hazel's R = 1). The minimum gradient Richardson number is at the centre:
+- **Profile:** the shear layer of the examples (examples/kelvin\_helmholtz) is u = U tanh((z − L\_z/2)/δ) with U = Δu/2, and a θ step of the same thickness δ (Hazel's R = 1). The minimum gradient Richardson number is at the centre:
 
 ```latex
 J = Ri_{\min} = \frac{2\,g\,\alpha_T\,\Delta\theta\,\delta}{\Delta u^2}
@@ -278,7 +336,7 @@ This is twice the "bulk Ri = gα\_TΔθδ/Δu²" quoted in examples/kelvin\_helm
 
 The discrete version replaces k², π² by k̂², m̂² and adds the buoyancy-averaging factor of W1; check it with W4.
 
-- **Parameters:** ν = κ = 10⁻³ m² s⁻¹ (Pr = 1), so Ra = 1708 needs ΔT ≈ 0.68 K and the diffusive time is 250 s; α\_TT = γ = 0, so the conduction state is linear. `rayleigh_benard` with `Value` walls, Ra/Ra\_c = 0.9, 0.95, 1.05, 1.1.
+- **Parameters:** ν = κ = 10⁻³ m² s⁻¹ (Pr = 1), so Ra = 1708 needs ΔT ≈ 0.68 K and the diffusive time is 250 s; α\_TT = γ = 0, so the conduction state is linear. The conduction profile with streamfunction `noise` and `Value` walls, Ra/Ra\_c = 0.9, 0.95, 1.05, 1.1.
 - **Measure:** σ from the linear phase of mode k, then Ra\_c where σ = 0 by interpolation (as in arXiv:nlin/0302057). Expect the discrete Ra\_c within O(Δz²), a few tenths of a percent with 32 levels.
 - **Thermodynamics:** with consistent fluxes the conduction state is linear in T, and Ra should use the superadiabatic difference ΔT − α\_T g T H/c\_p; here the correction is \~10⁻⁴, but not with a magnified fluid ([Alboussière & Ricard 2017](https://doi.org/10.1017/jfm.2017.108); FC/anelastic comparisons in [Curbelo et al. 2019](https://doi.org/10.1017/jfm.2019.420)).
 - **Cost:** FC2D at onset needs \~10⁶ acoustic steps; use W4 for FC thresholds and keep nonlinear FC runs for supercritical Ra.
@@ -286,7 +344,7 @@ The discrete version replaces k², π² by k̂², m̂² and adds the buoyancy-av
 
 ### I3 · Holmboe instability (guarding I1)
 
-- **Setup:** as I1, but with the density interface thinner than the shear layer, R = δ\_u/δ\_ρ ≥ 2 (a custom setup; `kelvin_helmholtz` ties both to δ).
+- **Setup:** as I1, but with the density interface thinner than the shear layer, R = δ\_u/δ\_ρ ≥ 2 (the examples' shear layer ties both to δ).
 - **Expected:** instability for J > 1/4, because the gradient Ri dips below 1/4 off-centre once R > √2; two counter-propagating cusped waves ([Alexakis 2005](https://doi.org/10.48550/arXiv.physics/0503241)).
 - **Pertinence:** low to medium. It shows that the 1/4 cut-off concerns the minimum gradient Ri, and it stresses centred advection of a sharp interface.
 
@@ -524,7 +582,7 @@ One under-resolved run with every wall condition, a magnified nonlinear equation
 
 ## Gaps, findings and further experiments
 
-Reading the code turned up six things worth settling before running the list, and one topic central to the project is still missing: an ideal-gas fluid. Cabbeling, external checks of the APE diagnostics, the deep regime and thermobaricity are now E1–E4.
+Reading the code turned up six things (and N1 a seventh) worth settling before running the list, and one topic central to the project is still missing: an ideal-gas fluid. Cabbeling, external checks of the APE diagnostics, the deep regime and thermobaricity are now E1–E4.
 
 | Finding | Where | Consequence | Suggested action |
 | --- | --- | --- | --- |
@@ -532,7 +590,8 @@ Reading the code turned up six things worth settling before running the list, an
 | μ = 10⁻³ Pa s with k\_T = 10⁻⁴, k\_q = 10⁻⁵ m² s⁻¹ | examples, test/config.jl | Pr = 0.01 and Sc = 0.1, unlike water (Pr ≈ 7); layers diffuse faster than they move | choose Pr and Sc per experiment |
 | log(q) in μ on every tendency call | ClimFluids `chemical_potential_derivatives` | q ≤ 0 in one cell stops the run | regularise s\_mix, clip, or positivity-preserving advection |
 | Δt fixed for a whole output slice | `loop` in both packages | the CFL limit can be exceeded as the flow accelerates | shorter slices, or update Δt within a slice |
-| Float types other than Float64 untested; FFTW limits AN2D to Float32 and Float64 | CFAnelastics Poisson solver (FFTW) | the precision rule in AGENTS.md is unverified; BigFloat AN2D impossible as it stands | test each float type (N3); a generic transform for AN2D |
+| Float types (N3, float\_types.jl): FC2D runs in Float32, Float64 and BigFloat, with its budget residual ∝ eps(F); in Float32 its rest state accelerates at 1.8 m s⁻² (forcing resolved to eps c\_p0 T0/Δz ≈ 4 m s⁻²). AN2D fails in Float32 (FFTW alignment, poisson.jl:457) and BigFloat (poisson.jl:186) | CFAnelastics Poisson solver (FFTW); the Bernoulli form of the forcing | Float64 only, as agreed; Float32 is unusable for FC2D with c\_p0 T0 ≈ 10⁶ J kg⁻¹ whatever AN2D does | low priority: the Float32 fix in ~/.julia/dev/CFAnelastics, a generic transform for BigFloat AN2D |
+| `balanced_density` at g = 0 returns a uniform column | CFCompressible `balanced_column` (first guess ρ(1 + gΔz/c²) equals ρ) | FC2D starts out of balance at g = 0 if the tracers vary with height (found by N1) | low priority: g > 0 throughout this project, and g = 10⁻⁶ stands in for g = 0 (N1); if ever needed, a first guess v(p, consvar, q) when g = 0 |
 | Only `NonlinearBinaryFluid` provides `chemical_potential_derivatives` and `dcons_dq` | ClimFluids | no ideal-gas runs, so none of the atmospheric benchmarks (Straka density current, Robert bubble, Baldauf–Brdar) | implement them for the ideal gases |
 
 ### Further experiments
@@ -541,18 +600,34 @@ Reading the code turned up six things worth settling before running the list, an
 
 ### Where each experiment lives
 
-All 40 experiments live in examples/, in 23 scripts. Experiments share a script when they use the same setup or one feeds the next. Each script opens with a parameter block (grid, model, flux law, duration, and a quick flag for a small, fast run), so it can be stepped through in the REPL or as a notebook.
+Decided with the user on 2026-11-03, after comparing with the examples of Oceananigans.jl: the scripts are split in two.
 
-| Script (examples/…) | Experiments | Why together |
+**examples/: the gallery.** A new user reads these in order. Each shows one phenomenon in both models and introduces one or two features of the code. Each is written like an Oceananigans example (template in the Implementation guide): a straight story with no tests or tolerances, ending in figures.
+
+| Example (examples/…) | Phenomenon | Demonstrates | From |
+| --- | --- | --- | --- |
+| 1. column\_diffusion | heat and salt diffusing to thermodynamic equilibrium | the fluid, the tank, the grid, walls, the two flux laws and their end states (`ThermoFluxConsistent`: uniform T and μ, so θ rises upward at the adiabatic rate and the salt settles; `ThermoFluxDowngradient`: uniform θ and q), the `physics` tuple, `FC2D` and `AN2D` (about a uniform ρ0), initial fields written as functions of (x, z), each model's constructor (`CFAnelastics.initialize`, `CFCompressible.initialize` after `balanced_density`), `loop`, `DataFile` and `IntegralSeries`, μ computed from the outputs with ClimFluids, the spreads of θ, T, q and μ on a log scale against the predicted end states, conservation of salt by both laws and of energy by the consistent law only, a video of the profiles (Makie `record`) | T1, N1 (a), F1 |
+| 2. internal\_gravity\_wave | a standing gravity mode in uniform N² | AN2D's reference profile from FC2D's rest state (`balanced_density`, `AnelasticReference`), a perturbation of mass streamfunction (`perturbation_velocity`), the frequency against the dispersion relation, sound on top of the wave in FC2D, videos of w (`DiagnosticVideo`, `Thinned`) and of the sound (Makie `record` from the data files) | W1, T4 (a) |
+| 3. kelvin\_helmholtz | a shear layer rolling up | a mean flow plus a perturbation (`mean_flow`, `perturbation_velocity`), the fastest wave from the Taylor–Goldstein equation (solved in the script), the tank sized to it and seeded with its eigenfunction, resolution of the billows, `DiagnosticVideo` of θ and of the vorticity, the two models side by side, the measured growth rate | existing example, I1 |
+| 4. rising\_bubble | a warm bubble | `diagnostic_info`, the book of `diagnostics`, a new `entry`, `DataFile` (NetCDF, JLD2), `Thinned`, `read_diagnostic`, figures from the files | existing examples/recording, T2, T3 |
+| 5. rayleigh\_benard | convection between a heated floor and a cooled lid | walls of fixed temperature (`Value`) and without slip (`NoSlip`), `noise`, the heat flux through the walls (Nusselt number) | I2 |
+| 6. lid\_driven\_cavity | a square cavity stirred by its moving lid | a box bounded on all sides (Bounded, Bounded), side walls, a moving wall (`TangentialVelocity`), the lid's work against the viscous dissipation | B2 |
+| 7. kelvin\_helmholtz\_energy\_budget | the energy of the shear layer as it rolls up and mixes | the energy-budget entries listed with `diagnostic_info`, an `IntegralSeries` (NetCDF), `Thinned` maps, the global budget closing, maps of the local terms of ρK, videos of θ and C (the sound carries little energy here: fine sampling is left to example 8) | existing examples/kelvin\_helmholtz\_budget; replaces examples/energy\_budget (the bubble) |
+| 8. thermohaline\_lock\_exchange | warm salty against cold fresh water | the Lorenz reference state (`ExactRearrangement`), the available energy AE = ACE + APE, an `IntegralSeries` sampled finer than the sound, the budget of the APE, the generation by heat and salt, ACE traded with K by the sound in FC2D, a video of θ and one of the APE (Makie `record` from the data files) | existing example, B1, E2 (a) |
+| 9. acoustic\_adjustment | Lamb's adjustment of a heated layer | where the models differ: FC2D releases ACE as sound waves, AN2D adjusts at once | A1 |
+
+**validation/: the experiments.** Every experiment of this plan, with its measurements, tolerances and `@testset`, in the template of the Implementation guide. Experiments share a script when they use the same setup or one feeds the next.
+
+| Study (validation/…) | Experiments | Why together |
 | --- | --- | --- |
-| tutorials/build\_models | T1 | the recipe every other script starts from |
-| tutorials/diagnostics\_and\_output | T2, T3 | choose diagnostics, then save, read back, restart and plot the same run |
-| tutorials/reference\_state | T4 | the FC rest state used as AN reference by A2, E3 and every FC/AN comparison |
-| exact\_diffusion | N1, N7 | closed-form viscous and diffusive solutions in columns and channels |
-| convergence | N2, N3, N4 | one refinement driver for space order, time order, RK4 energy drift and manufactured solutions |
+| rest\_state | T1 | both models stay at rest; done |
+| reference\_state | T4 | FC2D's rest state as AN2D's reference profile, three routes; done |
+| diagnostics\_and\_output | T2, T3 | integrals against direct sums, a new entry allocates nothing, the NetCDF read outside Julia, a bitwise restart; done 2026-11-06 |
+| exact\_diffusion | N1, N7 | closed-form viscous and diffusive solutions in columns and channels; N1 done |
+| convergence | N2, N3, N4 | one refinement driver for space order, time order, RK4 energy drift and manufactured solutions; N3 done |
 | symmetry\_and\_reversibility | N5, N6 | the cellular flow is the reversible flow; mirror symmetry uses the I5 seed |
 | linear\_modes | W1–W4, E2 (b) | the Jacobian (W4) gives the discrete relations that W1–W3 measure; wave APE comes from the same mode |
-| shear\_instability | I1, I3, B5 | one tanh shear layer: stratified (KH, Holmboe) and unstratified and under-resolved |
+| shear\_instability | I1, I3, B5 | one tanh shear layer: stratified (KH, Holmboe), unstratified and under-resolved |
 | rayleigh\_benard | I2, B8 | the same box from onset to Nu–Ra |
 | salt\_fingers | I4 |  |
 | rayleigh\_taylor | I5, F4 | the buoyancy schemes compared on the single-mode RT |
@@ -566,12 +641,14 @@ All 40 experiments live in examples/, in 23 scripts. Experiments share a script 
 | gravity\_wave\_packet | B6 |  |
 | horizontal\_convection | B7 |  |
 | thermobaricity | E4 |  |
-| stress\_test | S1 |  |
+| stress\_test | S1 | with the three vortex schemes |
 | cost\_model | X5 | wall time against grid, c and threads |
 
-test/ keeps the package's own unit tests; it can include any script with quick = true as a smoke test, so the examples stay runnable.
+All 40 experiments of the Overview table, and X5, are in validation/, in 23 studies. The gallery repeats in simple form what the studies measure (column\_diffusion ↔ exact\_diffusion and flux\_laws\_equilibrium, internal\_gravity\_wave ↔ linear\_modes and reference\_state, kelvin\_helmholtz ↔ shear\_instability, rising\_bubble ↔ diagnostics\_and\_output, rayleigh\_benard ↔ rayleigh\_benard, lid\_driven\_cavity ↔ cavities, thermohaline\_lock\_exchange ↔ lock\_exchange, acoustic\_adjustment ↔ acoustic\_adjustment). Each script, gallery or study, is self-contained and builds its own models.
 
-**Decision: examples are Literate.jl scripts.** Each tutorial and study is a plain `.jl` script with Literate comment blocks, so it still runs with `julia examples/…/run.jl` (through `tools/setup.jl`) and can be included by tests. Literate generates Jupyter notebooks and Documenter pages from the same file when needed.
+test/ keeps the package's own unit tests. With `TE_EXAMPLES=true` it runs every script of `EXAMPLES` (test/runtests.jl) as a smoke test, the studies in their quick variant, so that the scripts stay runnable.
+
+**Decision: the scripts are Literate.jl scripts.** Each is a plain `.jl` script with Literate comment blocks, so that it runs with `julia --project=. examples/…/run.jl` (or validation/…) and can be included by the tests. Literate makes Documenter pages and Jupyter notebooks from the same file: the gallery is meant to become the documentation's examples, as in Oceananigans.
 
 ## Implementation guide for agents
 
@@ -583,7 +660,7 @@ This section turns the plan into work in the TraceableEnergetics repository. AGE
 - notes/models/traceable\_energetics.tex: the two models, the equation of state, barodiffusion.
 - notes/energy\_budget/energy.tex: the energy budget and the available energy.
 - notes/reference\_state/ape\_reference\_state.tex and notes/reference\_state/reference\_state\_plan.md: the Lorenz reference state and its budgets.
-- src/setups.jl and test/setups.jl: model-independent setups (`setup(model; θ, q)`, `rising_bubble`, …) and how they are tested.
+- src/setups.jl and test/setups.jl: what the initial conditions of both models share (`consvar_from_theta`, `mean_flow`, `perturbation_velocity`, `noise`) and how it is tested. The initial fields themselves are written in each script (user, 2026-11-03): there are no canonical setup constructors.
 - test/config.jl: the shared fluid, grids and the `forced_box` walls used by S1.
 - examples/thermohaline\_lock\_exchange: the most complete current example (models.jl shared by run.jl and figures.jl, `IntegralSeries`, `Thinned` data files, budget figures).
 
@@ -593,42 +670,57 @@ This section turns the plan into work in the TraceableEnergetics repository. AGE
 - Check in before design decisions (APIs, abstractions, numerical methods), after diagnosing a bug and before fixing it, at the end of each milestone below, and whenever unsure about physics (signs, units, reference states).
 - Never change CFAnelastics, CFCompressible or another ClimFlows package without the user's permission for that package and that change. Several findings in Gaps (q → 0, Δt within a slice, a generic transform for AN2D, ideal-gas `chemical_potential_derivatives`) are package changes: report them, don't work around them in this repository.
 - AN/FC parity: every experiment marked "both" runs both models from the same setup.
-- New model-independent setups go in src/setups.jl, with tests in test/setups.jl. New diagnostics are `entry(long_name, units, location, recipe)` merged into the book of `diagnostics`. Experiment-specific I/O, analysis and plotting stay in examples/ or tools/.
+- Initial fields are written in the script that uses them, as functions θ(x, z), q(x, z), u(z), ψ(X, Z), and passed to each model's constructor; src/setups.jl holds only what both models must share exactly and a script cannot write in a line, with tests in test/setups.jl. New diagnostics are `entry(long_name, units, location, recipe)` merged into the book of `diagnostics`. Experiment-specific I/O, analysis and plotting stay in the scripts of examples/ and validation/.
 - Comments write equations in full and don't cite the notes by file, section or equation number. The Literate prose of a script cites papers by DOI, as in References.
 
-**Script layout.** Each script is examples/\<script>/run.jl in Literate.jl format (`# ` lines become prose, code stays code; section headings are `# ## …`, not the `#####` blocks of the older examples), in this order:
+**Literate format, both kinds.** Each script is examples/\<name>/run.jl or validation/\<name>/run.jl in Literate.jl format (`# ` lines become prose, code stays code; section headings are `# ## …`, not the `#####` blocks of the older examples). Literate takes every line that starts with `# `, indented or not, as prose, which would cut a function or a loop in two: comments inside code are written `## ` (shown as `# ` on the rendered page). A block that makes a figure ends with the figure, so that the rendered page shows it; a block whose value is not wanted on the page ends with `nothing #hide`.
+
+**Self-contained scripts.** Every script builds its models from scratch: the fluid, with every parameter written out (an important step, repeated in each script), the tank, the grid, the walls, a `physics` named tuple, then `FC2D(physics)` and `AN2D((; physics..., buoyancy_scheme, anelastic_reference, gauge_offset))`. The two models stay separate: each is run with its own `loop` (`CFCompressible.loop`, `CFAnelastics.loop`), with no generic driver around them. The names are imported from each ClimFlows package, which are modular (`using CFBoxes, CFDiffusionSchemes, ClimFluids, CFTimeSchemes, CFPlanets: Tank2D, …`), not re-exported by TraceableEnergetics. Nothing is hidden in tools/: a helper is defined in the script that uses it, and a later script that needs it again repeats the few lines. Something moves to src/ or tools/ only when several scripts really need it, and only after asking the user. An API addition that would shorten the scripts is proposed to the user when the need comes up, case by case; most can be worked around.
+
+**Gallery template (examples/).** Written like the examples of Oceananigans.jl:
+
+1. A title and two to five lines on the phenomenon, then a list "This example demonstrates", one item per feature of the code it introduces.
+2. `using` lines, with no include of tools/: the script runs with `julia -t 4 --project=. examples/<name>/run.jl`.
+3. A straight story: the fluid, the tank and the grid, the walls, the models, the initial condition, the run, the outputs, the figures. One or two sentences of prose before each line or two of code. Equations go in ` ```math ` blocks (LaTeX), next to the code that uses them, not in a long header.
+4. Functions only for the initial conditions (`θ(x, z) = …`) and where they demonstrate a feature: a new diagnostic `entry`, AN2D's reference profile from FC2D's rest state.
+5. No `@testset`, tolerance or table of checks: the studies of validation/ verify. A printed comparison is fine when it is the point (a measured frequency against the dispersion relation).
+6. Sized to run in one to three minutes on 4 threads, with no quick variant; it writes only to `mkpath(joinpath(@__DIR__, "output"))`.
+7. At least one video of the run beside its figures (user, 2026-11-05): `DiagnosticVideo` for a field of the model, or Makie's `record` of the outputs for anything else (profiles, a difference of two runs), shown on the page with `# ![](output/<name>.mp4)`.
+8. Precision belongs to the studies: a gallery example shows agreement at the level its story needs (about 10⁻⁵), and leaves finer comparisons to the matching study of validation/.
+
+**Study template (validation/).** In this order:
 
 1. A header: what the script tests (experiment IDs), the reference values, the command to run it, and the wall time with quick = true and quick = false.
-2. `include(joinpath(@__DIR__, "…", "tools", "setup.jl"))` and then `tools/experiments.jl` the same way, with as many `".."` as the depth (two for examples/\<script>/, three for examples/tutorials/\<script>/).
+2. `include(joinpath(@__DIR__, "..", "..", "tools", "setup.jl"))` and then `tools/experiments.jl` the same way.
 3. A parameter block, one named tuple: grid, models, flux law, vortex scheme, duration, `cfl`, output interval, and `quick = quick_run()`, which selects a small, fast variant.
-4. The models, built with the T1 recipe once T1 exists.
-5. The runs, writing only to `dir = output_dir(@__DIR__, quick)`: examples/\<script>/output/, or output/quick/ for the quick variant (both untracked).
-6. The checks: a `@testset` comparing each measured value with its reference value (Overview table and the experiment's section) at a tolerance stated and justified in the script, and a printed table of measured against expected values.
+4. The models, built in the script as above.
+5. The runs, writing only to `dir = output_dir(@__DIR__, quick)`: validation/\<name>/output/, or output/quick/ for the quick variant (both untracked).
+6. The checks: a `@testset` comparing each measured value with its reference value (Overview table and the experiment's section) at a tolerance stated and justified in the script, and a printed table of measured against expected values. The helpers the measurements need (k̂, fits, projections, exact solutions) are defined in the script.
 7. The figures, in figures.jl when the run is long, reading the output files, so that figures can be redrawn without rerunning.
 
-The experiments run in Float64, with the fluid's parameters built as Float64. Code added to src/ stays generic in the float type, as AGENTS.md requires; other float types enter the experiments only once N3 has shown which work.
+The experiments run in Float64, with the fluid's parameters built as Float64. Code added to src/ stays generic in the float type, as AGENTS.md requires; N3 found that only Float64 runs both models (Gaps).
 
-**Shared helpers.** Several scripts need the same tools: the discrete wavenumber k̂, the Jacobian of `tendencies!` about a base state (W4; ForwardDiff is already a dependency), the amplitude of a horizontal Fourier mode and an exponential fit of its growth (I1, I2, I4, I5), a fit of the order of convergence (N2, N3, N4), the T1 model recipe and the T4 routes to an AN reference profile. Propose where each lives (tools/ for analysis code included by scripts, src/ for diagnostics and setups) before writing it. The worked diagnostics of T2 (Richardson number, mode amplitude, Courant number) are entries in src/.
+**Existing examples.** Their content maps onto the gallery as follows. Don't delete, rename or merge them without the user's agreement, and keep tools/budget\_figures.jl working for the scripts that still use it.
 
-**Existing examples.** Six example folders already exist; their content maps onto the plan as follows. Don't delete, rename or merge them without the user's agreement, and keep tools/budget\_figures.jl working for the scripts that use it.
-
-| Existing | Becomes part of | Note |
+| Existing | Becomes | Note |
 | --- | --- | --- |
-| examples/recording | tutorials/diagnostics\_and\_output (T3) | T3 adds restart, xarray reading and a fine `IntegralSeries` |
-| examples/kelvin\_helmholtz, examples/kelvin\_helmholtz\_budget | shear\_instability (I1) | correct the growth rate to 0.095 Δu/δ and Ri to J = 2gα\_TΔθδ/Δu² (Gaps) |
-| examples/thermohaline\_lock\_exchange | lock\_exchange (B1, E1, E2 (a)) | reuse models.jl and the budget figures |
-| examples/energy\_budget | kept as the rising-bubble budget example | not a validation test |
-| examples/vortex\_schemes | S1 (vortex schemes) | has output/ but no script in the repository: ask the user |
+| examples/kelvin\_helmholtz | gallery 3, rewritten to the gallery template | |
+| examples/recording | gallery 4, rising\_bubble | adds diagnostics and a new `entry` (T2), `Thinned` and figures from the files (T3) |
+| examples/kelvin\_helmholtz\_budget | gallery 7, kelvin\_helmholtz\_energy\_budget | figures written in the script, not in tools/budget\_figures.jl; correct the growth rate to 0.095 Δu/δ and Ri to J = 2gα\_TΔθδ/Δu² (Gaps) |
+| examples/thermohaline\_lock\_exchange | gallery 8 | figures written in the script; its measurements go to validation/lock\_exchange (B1, E1, E2 (a)) |
+| examples/energy\_budget | removed (user, 2026-11-03) | replaced by gallery 7 |
+| examples/vortex\_schemes | removed (user, 2026-11-03) | it held outputs but no script |
 
 **Order of work.** Milestones, each ending with a check-in that summarises what is done and verified. Within a milestone, High priority first.
 
 1. Milestone 0, conventions: done (2026-11-01), as agreed with the user:
-   - the script template above;
-   - `quick`: `quick_run()` (tools/experiments.jl) reads the environment variable `TE_QUICK`, `"true"` or `"false"` (the default, the full experiment); any other value is an error. Run a quick variant with `TE_QUICK=true julia -t 4 --project=. examples/<script>/run.jl`;
-   - shared helpers: analysis code (k̂, fits of growth rates and orders of convergence, the Jacobian, the T1 model recipe) in tools/, included through tools/experiments.jl and tested in test/ as tools/scales.jl is; the T2 diagnostic entries and T4 route (a) in src/. Each is written when its first experiment needs it;
-   - test hook: `TE_EXAMPLES=true julia -t 4 --project=. test/runtests.jl` includes each script of `EXAMPLES` (test/runtests.jl) with `TE_QUICK=true`, each in a module of its own (`test_examples`, test/examples.jl). A script joins `EXAMPLES` once it follows the template;
+   - the script template, since split into the gallery and study templates above (2026-11-03);
+   - `quick`: `quick_run()` (tools/experiments.jl) reads the environment variable `TE_QUICK`, `"true"` or `"false"` (the default, the full experiment); any other value is an error. Run a quick variant with `TE_QUICK=true julia -t 4 --project=. validation/<name>/run.jl`;
+   - shared helpers: replaced on 2026-11-02 by self-contained scripts (above), with no model recipe or analysis helpers in tools/;
+   - test hook: `TE_EXAMPLES=true julia -t 4 --project=. test/runtests.jl` includes each script of `EXAMPLES` (test/runtests.jl, folders of the repository such as `"validation/convergence"`) with `TE_QUICK=true`, each in a module of its own (`test_examples`, test/examples.jl). A script joins `EXAMPLES` once it follows its template;
    - tools/setup.jl activates the environment only if it is not already active, and loads Revise only in an interactive session.
-2. Milestone 1, foundations: T1, T4, N1, N3 (settles the float types), then T2, T3.
+2. Milestone 1, foundations: T1, T4, N1, N3 done (2026-11-03) and moved to validation/; T2, T3 (validation/diagnostics\_and\_output) done 2026-11-06, after gallery 4 (see below).
+   Milestone 1b, the gallery: examples 1 and 2 (done, 2026-11-04), 3, 4, 7 and 8 (2026-11-06, see below), all rewritten from the existing examples to the gallery template, then validation/diagnostics\_and\_output after example 4. Examples 5 and 6 (Rayleigh–Bénard, lid-driven cavity, added by the user on 2026-11-03) follow 4; example 9 joins milestone 3, with validation/acoustic\_adjustment.
 3. Milestone 2, discrete checks: N2, N4–N7, linear\_modes (W1–W4, E2 (b)).
 4. Milestone 3, sound and flux laws: acoustic\_adjustment (A1, A3, E2 (c)), sound\_speed\_sweep (A2, E3), F1, F2, F4.
 5. Milestone 4, instabilities: I1–I5, B5, F3.
@@ -636,10 +728,82 @@ The experiments run in Float64, with the fluid's parameters built as Float64. Co
 7. Milestone 6, benchmarks: B2–B4, B6–B8.
 8. Milestone 7: S1, then X5.
 
+**Gallery 3, 7 and 8 (2026-11-06).** Rewritten to the gallery template, in examples/kelvin\_helmholtz,
+examples/kelvin\_helmholtz\_energy\_budget (new folder; examples/kelvin\_helmholtz\_budget left in place for the user
+to remove) and examples/thermohaline\_lock\_exchange (run.jl now self-contained; models.jl and figures.jl, which use
+tools/budget\_figures.jl, left in place for the user to remove). Each takes about five minutes on this machine, two of
+them compiling, against the template's one to three: FC2D at 128 × 64 costs about 4 s of wall time per model second.
+- 3, revised with the user (2026-11-06): δ = 5 cm is a free parameter (not chosen from Michalke's result); the
+  fastest wave comes from a viscous, diffusive Taylor–Goldstein problem solved in the script on the model's cells
+  (free-slip, insulating walls; approach of W. Smyth's SSF), kδ ≈ 0.46, σ = 0.352 s⁻¹; the tank holds two of its
+  wavelengths (L\_x = 1.37 m, 177 × 64 cells, δ/dz = 6.4) and the models start from its eigenfunction
+  (w₀ = 10⁻⁴ m s⁻¹). Δu = 0.2 m s⁻¹, Δθ = 0.5 K (J ≈ 0.0025), ν = κ = 2 × 10⁻⁵ m² s⁻¹ (Re = 250). The wiggles of the
+  first version (δ/dz = 4.5, ν = 10⁻⁶) were under-resolution: an AN2D study at δ = 5 cm gave an overshoot of θ of
+  1.2 Δθ/2 at δ/dz = 6.4 and 0.35 at 12.8 with ν = 10⁻⁶, 0.06 and none with ν = 10⁻⁵. Measured σ = 0.339 s⁻¹ in both
+  models (−3.9 % over the first tenfold growth): the layer spreads by viscosity; TG on the run's mean profiles gives
+  0.340 s⁻¹ at 2 s and 0.318 s⁻¹ at 6 s, and the local measured rate follows it about 2 % above (that offset not
+  attributed). With the Gaussian seed of the first version, the local rate swings 0.11–0.20 s⁻¹ in the first seconds.
+  Power method (user, 2026-11-06, after the Oceananigans KH example): AN2D runs of Δτ from noise, the perturbation
+  taken as the difference from a run of the layer alone (no frozen background in our models), rescaled to
+  E = 10⁻⁸ J m⁻¹ each run. Δτ = 2 s: 15 runs, σ = 0.340 s⁻¹, n = 2, |ŵ(z)| within 0.5 % of TG; Δτ = 5 s: 0.332;
+  Δτ = 10 s: 0.319 (the layer spreads during each run). TG on the mean profiles: 0.352 at t = 0, 0.340 at 2 s; why
+  the Δτ = 2 s rate sits at the low end, not the middle, is open (validation/shear\_instability). An exact match would
+  need a frozen base state (background fields or a forcing) in the packages: not proposed yet. Runtime 6 minutes.
+  Revised again (user, 2026-11-06): J renamed Ri0; the stability now uses discrete profiles, not the analytic u and θ:
+  examples/kelvin\_helmholtz/taylor\_goldstein.jl (a helper file, an exception to the self-contained rule allowed by
+  the user) solves TG on ū, and on N² from tools/stratification.jl (`buoyancy_frequency2_profile`, with the salinity
+  term, and `hydrostatic_pressure` for FC2D; tested in test/scales.jl), all from the profiles at the cell centres,
+  without building models (a first version took them from column models: same results), N² by differences across the w-faces,
+  N²\_AN2D = g ρ\_R ∂v/∂θ(p\_R) ∂\_zθ and N²\_FC2D = (g/v) ∂v/∂θ(p) ∂\_zθ (FC2D smaller by up to 0.5 %, the
+  compressibility over the depth), and solves TG staggered like the C-grid (ŵ on w-faces, b̂ on cells). σ = 0.34915
+  (AN2D), 0.34916 (FC2D) s⁻¹ at kδ = 0.46; on the layer alone after 2 s and 6 s: 0.3375 and 0.3156 in both. Power
+  method 0.3399 (within the range over its 2 s runs); models 0.338 over the first 7 s (−3.2 %). Each model is seeded
+  with its own eigenfunction. Runtime 5.5 minutes.
+- 7, revised (2026-11-06): the layer, grid and viscosity of 3 (δ = 5 cm, Δu = 0.2 m s⁻¹, 64 levels, ν = κ =
+  2 × 10⁻⁵ m² s⁻¹) at Ri0 = 0.05 (Δθ = 10 K; cabbeling changes α by ±25 % across it), the tank sized and seeded by
+  TG (kδ = 0.44, σ = 0.293 s⁻¹; includes the helper of 3 and tools/stratification.jl), w₀ = 10⁻³ m s⁻¹, 30 s, outputs
+  every 50 ms. No overshoot of θ (274.96–285.00 K). ∫C < 0 while rolling up (largest 0.0167 W m⁻¹ at 16 s, 2.6 times
+  the dissipation), > 0 after 21 s (largest 0.006); ΔK = −ΔP = 0.31 J m⁻¹ of K₀ = 2.86; global residual
+  ≤ 2.5 × 10⁻⁹ W m⁻¹ (3 × 10⁻¹⁴ of ∫ρP per second), heating 10⁻¹⁶, ∫VF 3 × 10⁻¹⁸. Runtime 6.4 minutes.
+- 8: the setup of the previous example, unchanged. AE at t = 0: AN2D 0.215 J m⁻¹ (APE only), FC2D 0.244 (ACE
+  0.029); at 20 s, 0.040 and 0.066. FC2D trades ≈ 0.03 J m⁻¹ between ACE and K at about 30 Hz for the whole run,
+  hardly damped. The APE budget closes on the figure (means over 0.25 s); generation: heat negative, salt positive and
+  smaller, production of θ negligible. Global residual ≤ 10⁻⁹ W m⁻¹.
+- API gaps found: `DataFile`, `DiagnosticVideo` and `IntegralSeries` take names and units from
+  `diagnostic_info(model)`, so a new `entry` merged into a book cannot be saved (needed by gallery 4); and
+  `DiagnosticVideo` has no `reference_state` keyword, so gallery 8 makes its APE video from the data files.
+
+**Gallery 4 (2026-11-06).** examples/rising\_bubble (examples/recording left in place for the user to remove). API
+addition agreed with the user: an `entries` keyword (a named tuple of `entry`) on `diagnostics`, `diagnostic_info`,
+`diagnostic_coordinates`, `DataFile`, `DiagnosticVideo` and `IntegralSeries`, `entry` exported, and `reference_state`
+on `DiagnosticVideo` and `diagnostic_coordinates` (tests in test/diagnostics.jl, "own diagnostics"). A bubble 5 K warm,
+r = 8 cm, in a tank 0.5 × 1 m, 48 × 96 cells, ν = κ = 2 × 10⁻⁵ m² s⁻¹, 40 s; own entries: the speed √(2K) on the cells
+and the height of the centre of heat (a number); NetCDF every 0.5 s and JLD2 every second (`Thinned`), equal at the
+common times; videos of θ and of the speed. Centre of heat 0.20 → 0.46 m in both models (to 1 mm), largest speed
+2.9 cm s⁻¹, θ within its initial range. Runtime 4 minutes.
+
+**T2, T3, validation/diagnostics\_and\_output (2026-11-06).** A warm bubble (5 K, r = 8 cm) in a tank 0.5 × 1 m
+stratified by 4 K, 48 × 96 cells, 20 s (quick: 24 × 48, 2 s); AN2D about FC2D's rest density. Own entries: N² and
+Ri on the w-faces (the N² of each model, as in gallery 3), the amplitude of Fourier mode 1 of w, the Courant number
+of the next slice. Results, both models, 38/38 checks: ∫ρK of the book against a sum written from the state, 7 × 10⁻¹⁵
+relative; N² equal to tools/stratification.jl on every column (difference 0); N², Ri and the Fourier amplitude allocate
+0 bytes after their first call; the Courant number allocates what `cfl_condition` allocates (CFAnelastics and
+CFCompressible allocate an N² field at each call of `max_buoyancy_frequency`/`max_frequency`, once per slice in
+`loop`: a package allocation, not changed); `IntegralSeries` every 5 ms and `Thinned` files every 0.1 s equal
+bitwise at the common times, NetCDF = JLD2; xarray (Python, `TE_PYTHON`, skipped if absent) reads the NetCDF, with
+dims (t, z, X) for u, locations xz/Xz/xZ, the interior selected by coordinates alone (shapes Mz × Mx, Mz × (Mx + 1),
+(Mz + 1) × Mx) and the interior sum of θ within 10⁻¹³; a restart (state saved to JLD2 halfway, reloaded, continued)
+equals the uninterrupted run bitwise, on a serial manager and in one session (AN2D's FFTW plans use `FFTW.MEASURE`,
+not settable from `AN2D`, so a restart in a new session may differ at round-off: a package gap, not tested). `loop`
+starts every run at t = 0, so the times of a restarted run need the offset added by hand (a package gap, reported).
+Energy budget residual ≤ 9 × 10⁻¹¹ W m⁻¹ (6 × 10⁻⁷ of the dissipation). The bubble starts balanced and makes little
+sound: the 5 ms and 0.1 s samplings of FC2D's ∫ρK coincide here. `@allocated` around a splatted call counts the
+splat (≈ 300–500 bytes): measure with the arguments written out. Wall time 3.4 min (quick), 4.8 min (full).
+
 **Done, for each script.**
 
-- `julia -t 4 --project=. examples/<script>/run.jl` runs from a fresh session; with quick = true it finishes in a few minutes at most (X5 measures this).
-- Its checks pass, or each failure is diagnosed and reported to the user before anything is changed. A failure the plan predicts (S1's q → 0 and Δt per slice, the float types) is a result: record it.
+- `julia -t 4 --project=. <examples or validation>/<name>/run.jl` runs from a fresh session; a gallery example takes one to three minutes, a study with quick = true a few minutes at most (X5 measures this).
+- A study's checks pass, or each failure is diagnosed and reported to the user before anything is changed. A failure the plan predicts (S1's q → 0 and Δt per slice, the float types) is a result: record it.
 - Energy, mass and tracer budgets close to round-off wherever the experiment's section says they should.
 - `julia -t 4 --project=. test/runtests.jl` still passes.
 - The script writes only to its output/ folder.

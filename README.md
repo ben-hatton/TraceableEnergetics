@@ -6,19 +6,26 @@ compressible equations, using models built in the [ClimFlows](https://github.com
 ## Layout
 
 ```
-src/               the TraceableEnergetics package: model-independent setups (initial conditions) and their
-                   lowering to each model's initialize, the diagnostics of either model, and their output during a
-                   run (NetCDF or JLD2 data files, time series, videos)
+src/               the TraceableEnergetics package: what the initial conditions of both models share (the
+                   conservative variable of θ, the velocity of a mean flow and of a perturbation, noise), the
+                   diagnostics of either model, and their output during a run (NetCDF or JLD2 data files, time series,
+                   videos)
   energetics/        the energy budget: kernels and diagnostics
   reference_state/   the Lorenz reference state of available energy: placement of the parcels, reference heights,
                      available energy, tendency of the reference state, budgets of the available energy
   numerics/          interpolation, quadrature, minimisation, placement of masses, the transportation simplex
-examples/          scripts that run the models, each writing to its own output/ (untracked):
+examples/          the gallery: short tutorials that show the code at work in both models, each writing to its own
+                   output/ (untracked); being rewritten to the gallery template of notes/experiments/experiment_plan.md
   kelvin_helmholtz/          a shear layer in both models, side by side
   recording/                 the outputs of a run: data files and videos, and reading them back
-  energy_budget/             local and global energy budgets of a rising bubble in both models
   kelvin_helmholtz_budget/   the energy budget of a Kelvin-Helmholtz shear layer in both models
   thermohaline_lock_exchange/ the budgets of the available energy of a thermohaline lock exchange in both models
+validation/        the verification studies of notes/experiments/experiment_plan.md, each with its checks (@testset)
+                   and a quick variant (TE_QUICK=true):
+  rest_state/                both models stay at rest (T1)
+  reference_state/           FC2D's rest state as AN2D's reference profile (T4)
+  exact_diffusion/           diffusion and viscous heating against exact solutions (N1)
+  convergence/               RK4 energy drift and round-off, float types (N3)
 tools/             helpers shared by scripts (setup.jl, budget figures, scales, stratification) and studies
 notes/             specifications and plans (index in notes/README.md):
   models/            the two models (traceable_energetics.tex)
@@ -36,7 +43,7 @@ own test suites (conservation, walls, allocations) run in their repositories.
 To record the energy budget during a run, pass the book of `TraceableEnergetics.diagnostics` to `loop`, which
 otherwise hands its outputs the diagnostics of the model package:
 `loop(state, model, time_scheme, params; outputs, book = diagnostics(model))`
-(see examples/energy_budget/run.jl).
+(see examples/kelvin_helmholtz_budget/run.jl).
 
 ## Getting started
 

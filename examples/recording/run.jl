@@ -34,7 +34,12 @@ an = AN2D((; mgr, domain, space, fluid, spatial_scheme = Centred2(), vortex_sche
     boundary_conditions = BoxBoundaryConditions(domain; bottom = closed, top = closed)))
 
 # a bubble 2 K warmer than its neutral surroundings: buoyancy g α_T Δθ ≈ 4e-3 m s⁻², enough to rise ~0.1 m in 20 s
-state = initialize(an, rising_bubble(an; θ₀ = T0, Δθ = 2.0, q₀ = q0))
+# (radius Lz/5, centred at (Lx/2, Lz/4), with a smooth cosine edge: 1 at the centre, 0 outside); the fluid carries the
+# potential temperature, so θ is its conservative variable
+bubble(x, z) = cos(π / 2 * min(hypot(x - space.Lx / 2, z - space.Lz / 4) / (space.Lz / 5), 1))^2
+θ(x, z) = T0 + 2.0 * bubble(x, z)
+q(x, z) = q0
+state = CFAnelastics.initialize(an; consvar = θ, q)
 
 #####
 ##### Outputs

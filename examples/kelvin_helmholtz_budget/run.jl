@@ -43,10 +43,21 @@ fc = FC2D(physics)
 # The bulk Richardson number Ri = g α_T Δθ δ / Δu² ≈ 0.005 is well below 1/4, so the layer is unstable; the fastest
 # growing wavelength, about 14δ = 0.7 m, is close to the box length, so the mode kx = 1 is seeded, with a kick of 5 %.
 # Its growth rate, about 0.18 Δu/δ ≈ 0.4 s⁻¹, rolls up the billow in ~15 s; the billow turns over in ~20 s.
-Δu, Δθ, δ = 0.1, 0.5, space.Lz / 10
-fields = kelvin_helmholtz(an; θ₀ = T0, Δθ, q₀ = q0, Δu, δ, kick = 0.05, kx = 1, ρ₀ = ρ0)
+# q is uniform, and the fluid carries the potential temperature, so θ is its conservative variable; the perturbation of
+# the mass streamfunction ψ [kg m⁻¹ s⁻¹], one wavelength across the box and centred on the layer, vanishes on the walls
+Lx, Lz = space.Lx, space.Lz
+Δu, Δθ, δ = 0.1, 0.5, Lz / 10
+θ(x, z) = T0 + Δθ / 2 * tanh((z - Lz / 2) / δ)
+q(x, z) = q0
+u(z) = Δu / 2 * tanh((z - Lz / 2) / δ)
+ψ(X, Z) = 0.05 * ρ0 * Δu * δ * sin(π * Z / Lz) * cos(2π * X / Lx) * exp(-((Z - Lz / 2) / 2δ)^2)
 models = (an = an, fc = fc)
-states = (an = initialize(an, fields), fc = initialize(fc, fields; pref = 1e5))
+density = CFCompressible.balanced_density(fc; consvar = θ, q, pref = 1e5)       # FC2D's rest density
+# the velocity of each model: the mean shear plus the perturbation of the streamfunction, divergence free for its density
+an_velocity = mean_flow(an, u) .+ perturbation_velocity(an, ψ)
+fc_velocity = mean_flow(fc, u) .+ perturbation_velocity(fc, ψ; density)
+states = (an = CFAnelastics.initialize(an; consvar = θ, q, velocity = an_velocity),
+          fc = CFCompressible.initialize(fc; density, consvar = θ, q, velocity = fc_velocity))
 
 # the manipulated conversion needs a reference state ρ_R(z), p_R(z): AN2D has its own, FC2D takes that of AN2D (same grid)
 references = (an = an.reference, fc = an.reference)

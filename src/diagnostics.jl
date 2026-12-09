@@ -7,8 +7,8 @@
 # of the remaining points, from the grid location of the diagnostic.
 
 """
-    book = diagnostics(model; reference = default, reference_state = nothing)
-    info = diagnostic_info(model; reference_state = nothing)
+    book = diagnostics(model; reference = default, reference_state = nothing, entries = (;))
+    info = diagnostic_info(model; reference_state = nothing, entries = (;))
 
 `CookBook` of the diagnostics of an AN2D or FC2D model, opened with `open(book; state, dstate, scratch, model)`, and
 the long name, units and grid location of each diagnostic: one `Face()`/`Cell()` per dimension, e.g. `(Cell(), Cell())`
@@ -26,22 +26,35 @@ also computes it for the state of each session, once, and has its diagnostics an
 parcels (`reference_state_entries`): on the cells, profiles on the z axis (location `(nothing, Cell())`), and
 numbers.
 
+With `entries`, a named tuple of `entry(long_name, units, location, recipe)`, the book also has diagnostics of the
+user's own, under their names: each recipe is a function of the names of other diagnostics (or of `model`, `state`,
+`scratch`), returning an array on its grid location, with halo, that it owns (e.g. allocated once with
+`alloc(F, model.mgr, model.domain, location)`), or a number. The outputs (`DataFile`, `DiagnosticVideo`,
+`IntegralSeries`) take the same `entries` to know their long names, units and locations.
+
 Build the book once, as each session of it overwrites the same output arrays.
 """
-function diagnostics(model::AN2D{F}; reference = model.reference, reference_state = nothing) where F
+function diagnostics(model::AN2D{F}; reference = model.reference, reference_state = nothing, entries = (;)) where F
     book = CFAnelastics.diagnostics(model)
     add_energetics!(book, F, model, reference)
-    return add_reference_state!(book, F, model, reference_state)
+    add_reference_state!(book, F, model, reference_state)
+    return add_entries!(book, entries)
 end
-function diagnostics(model::FC2D{F}; reference = nothing, reference_state = nothing) where F
+function diagnostics(model::FC2D{F}; reference = nothing, reference_state = nothing, entries = (;)) where F
     book = CFCompressible.diagnostics(model)
     add_energetics!(book, F, model, reference)
-    return add_reference_state!(book, F, model, reference_state)
+    add_reference_state!(book, F, model, reference_state)
+    return add_entries!(book, entries)
 end
-diagnostic_info(model::AN2D; reference_state = nothing) =
-    merge(CFAnelastics.diagnostic_info(model), map(first, energetics_entries(model, nothing, nothing, nothing)), reference_state_info(model, reference_state))
-diagnostic_info(model::FC2D; reference_state = nothing) =
-    merge(CFCompressible.diagnostic_info(model), map(first, energetics_entries(model, nothing, nothing, nothing)), reference_state_info(model, reference_state))
+diagnostic_info(model::AN2D; reference_state = nothing, entries = (;)) =
+    merge(CFAnelastics.diagnostic_info(model), map(first, energetics_entries(model, nothing, nothing, nothing)),
+          reference_state_info(model, reference_state), map(first, entries))
+diagnostic_info(model::FC2D; reference_state = nothing, entries = (;)) =
+    merge(CFCompressible.diagnostic_info(model), map(first, energetics_entries(model, nothing, nothing, nothing)),
+          reference_state_info(model, reference_state), map(first, entries))
+
+# the recipes of the user's own `entries` (a named tuple of `entry`), added to `book`
+add_entries!(book, entries) = (merge!(book.recipes, pairs(map(last, entries))); book)
 reference_state_info(model, ::Nothing) = (;)
 reference_state_info(model, ref) =
     map(first, merge(reference_state_entries(model, ref, nothing), available_energy_budget_entries(model, nothing, nothing),
@@ -101,11 +114,12 @@ end
 
 """
     field = interior_diagnostic(session, name)
-    x, z = diagnostic_coordinates(model, name)
+    x, z = diagnostic_coordinates(model, name; reference_state = nothing, entries = (;))
 
 The diagnostic `name` of an open diagnostics session without its halo (a view), for plotting, and the coordinates
-[m] of its points, from the grid location of the diagnostic (e.g. both wall faces for `w` in a bounded box).
+[m] of its points, from the grid location of the diagnostic (e.g. both wall faces for `w` in a bounded box); the
+diagnostics of a reference state, or of the user's own `entries`, need the same keywords as `diagnostics`.
 """
 interior_diagnostic(session, name) = interior(session.model.domain, CookBooks.get(session, name))
-diagnostic_coordinates(model, name) =
-    coordinates(model.domain, (model.dx, model.dz), diagnostic_info(model)[name].location)
+diagnostic_coordinates(model, name; reference_state = nothing, entries = (;)) =
+    coordinates(model.domain, (model.dx, model.dz), diagnostic_info(model; reference_state, entries)[name].location)

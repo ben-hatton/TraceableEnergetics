@@ -7,8 +7,10 @@ using TraceableEnergetics: reference_tendency!, reference_pressure_tendency, ref
 
 # the active tracers of config.jl at rest: only diffusion changes them, so their full tendency is diabatic
 rest_fields = (; consvar = θ_active, q = q_active, u = z -> 0.0, ψ = (X, Z) -> 0.0)
-make_state(model::AN2D, fields) = initialize(model, fields)
-make_state(model::FC2D, fields) = initialize(model, fields; pref = 1e5)
+make_state(model::AN2D, fields) = CFAnelastics.initialize(model; fields.consvar, fields.q)
+make_state(model::FC2D, fields) =
+    CFCompressible.initialize(model; density = CFCompressible.balanced_density(model; fields.consvar, fields.q, pref = 1e5),
+                              fields.consvar, fields.q)
 
 # the tendencies of a state and its diabatic rates ρ Dϑ/Dt = σ_ϑ - ∇·J_ϑ, ρ Dq/Dt = -∇·J_q on the cells
 function diabatic_rates(model, state)

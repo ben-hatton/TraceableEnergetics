@@ -30,6 +30,55 @@ second component. Gradients are of the conservative/potential variables, so no c
 """
 buoyancy_frequency2_from_coefficients(g, α, dθdz, β = 0, dSdz = 0) = g * (α * dθdz - β * dSdz)
 
+"""
+    N² = buoyancy_frequency2_from_volume(g, ρ_b, ∂v∂ϑ, ∂v∂q, dϑdz, dqdz)
+
+Squared buoyancy frequency [1/s²], `N² = g ρ_b (∂v/∂ϑ ∂ϑ/∂z + ∂v/∂q ∂q/∂z)`, of a binary fluid, from the derivatives of
+its specific volume `v` [m³/kg] with respect to its conservative variable `ϑ` and its composition `q` at fixed pressure,
+and the vertical gradients of `ϑ` and `q`. A parcel lifted adiabatically keeps `ϑ` and `q`, and its excess of specific
+volume over that of its surroundings makes its buoyancy; `ρ_b` [kg/m³] converts one into the other: `1/v` for a
+compressible fluid, `ρ_R` for an anelastic fluid of buoyancy `g (ρ_R v - 1)` (`v` at the reference pressure).
+"""
+buoyancy_frequency2_from_volume(g, ρ_b, ∂v∂ϑ, ∂v∂q, dϑdz, dqdz) = g * ρ_b * (∂v∂ϑ * dϑdz + ∂v∂q * dqdz)
+
+"""
+    N² = buoyancy_frequency2_profile(fluid, g, p, ϑ, q, dz; ρ_b = nothing)
+
+Squared buoyancy frequency [1/s²] on the interior faces between the cells of a column, from the pressure `p` [Pa], the
+conservative variable `ϑ` and the composition `q` at the cell centres, `dz` [m] apart, from the bottom: the gradients
+are the differences across each face, and the derivatives of the specific volume those of the ClimFluids `fluid` at
+the means of the two cells (`buoyancy_frequency2_from_volume`). `ρ_b` [kg/m³]: a number or the values on the faces,
+or `nothing` for `1/v` (a compressible fluid).
+"""
+function buoyancy_frequency2_profile(fluid, g, p, ϑ, q, dz; ρ_b = nothing)
+    face_mean(f) = (f[1:end-1] .+ f[2:end]) ./ 2
+    # (v, ∂v/∂p, ∂v/∂ϑ, ∂v/∂q) on each face
+    volume = fluid(:p, :consvar, :q).volume_functions.(face_mean(p), face_mean(ϑ), face_mean(q))
+    ρ = isnothing(ρ_b) ? inv.(getindex.(volume, 1)) : ρ_b
+    return buoyancy_frequency2_from_volume.(g, ρ, getindex.(volume, 3), getindex.(volume, 4), diff(ϑ) ./ dz, diff(q) ./ dz)
+end
+
+"""
+    p = hydrostatic_pressure(fluid, g, ϑ, q, dz; pref)
+
+Pressure [Pa] at the centres of a column of cells of height `dz` [m], from the bottom, in hydrostatic balance
+`∂p/∂z = -g / v(p, ϑ, q)` with `p = pref` at the bottom (z = 0), for the conservative variable `ϑ` and composition `q`
+of each cell and the specific volume `v` of the ClimFluids `fluid`: a step of `dz/2` from the bottom to the first
+centre, at the density of the first cell, then steps of `dz` between centres with the mean of the two densities
+(trapezoidal rule), each implicit step solved by fixed-point iteration.
+"""
+function hydrostatic_pressure(fluid, g, ϑ, q, dz; pref)
+    ρ(p, j) = 1 / fluid(:p, :consvar, :q).specific_volume(p, ϑ[j], q[j])
+    p = fill(float(pref), length(ϑ))
+    for j in eachindex(p)
+        below, ρ_below, h = j == 1 ? (pref, nothing, dz / 2) : (p[j-1], ρ(p[j-1], j - 1), dz)
+        for _ in 1:20      # converges by g h / c² per iteration, c the speed of sound
+            p[j] = below - g * h * (isnothing(ρ_below) ? ρ(p[j], j) : (ρ_below + ρ(p[j], j)) / 2)
+        end
+    end
+    return p
+end
+
 "Buoyancy frequency `√N²` [1/s] for `N² ≥ 0`; `NaN` for unstable `N² < 0` (use `N²` itself there)."
 buoyancy_frequency(N²) = N² ≥ 0 ? sqrt(N²) : oftype(float(N²), NaN)
 

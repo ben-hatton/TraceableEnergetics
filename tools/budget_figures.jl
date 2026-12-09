@@ -1,6 +1,6 @@
 ## FIGURES OF THE ENERGY AND AVAILABLE ENERGY BUDGETS OF A RUN OF AN2D AND FC2D
 #
-# Shared by the examples that record the budgets (examples/energy_budget, examples/thermohaline_lock_exchange):
+# Used by the example that records the budgets of the available energy (examples/thermohaline_lock_exchange):
 #     include("<relative path>/tools/budget_figures.jl")
 # after the packages of the example (TraceableEnergetics, CFBoxes, CairoMakie). A run of each model records the
 # diagnostics `budget_names(model)` in a data file, and possibly their integrals over the box at a finer interval in an

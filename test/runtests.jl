@@ -2,12 +2,14 @@
 # Runs the setups tests, the canonical setups on both models, the reference state of available energy and the budgets of
 # the available energy, the TEOS-10 seawater on both models (teos10.jl), and the diagnostics and outputs on both models
 # (diagnostics.jl). The model suites of CFAnelastics and CFCompressible are run from their own repositories. With
-# TE_EXAMPLES=true, it also runs the experiment scripts listed in EXAMPLES below in their quick variant
-# (test/examples.jl). Cross-model (traceability) tests will live here.
+# TE_EXAMPLES=true, it also runs the scripts of examples/ and validation/ listed in EXAMPLES below, the studies in their
+# quick variant (test/examples.jl).
+# Cross-model (traceability) tests will live here.
 using Test
 using TraceableEnergetics, CookBooks
 using CFBoxes: Bounded, Periodic
 using LoopManagers: VectorizedCPU
+using ClimFluids: NonlinearBinaryFluid
 
 const TESTS = @__DIR__
 
@@ -15,9 +17,9 @@ include(joinpath(TESTS, "..", "tools", "scales.jl"))
 include(joinpath(TESTS, "..", "tools", "experiments.jl"))
 include(joinpath(TESTS, "examples.jl"))
 
-# the experiment scripts converted to the template of notes/experiments/experiment_plan.md, as examples/<script>; run
-# in their quick variant only when TE_EXAMPLES=true
-const EXAMPLES = String[]
+# the scripts of examples/ and validation/ that follow the templates of notes/experiments/experiment_plan.md, as
+# folders of the repository; run (the studies in their quick variant) only when TE_EXAMPLES=true
+const EXAMPLES = ["examples/column_diffusion", "examples/internal_gravity_wave", "examples/kelvin_helmholtz", "examples/rising_bubble", "examples/kelvin_helmholtz_energy_budget", "examples/thermohaline_lock_exchange", "validation/rest_state", "validation/reference_state", "validation/exact_diffusion", "validation/convergence", "validation/diagnostics_and_output"]
 
 @testset "TraceableEnergetics" begin
     include(joinpath(TESTS, "scales.jl"))
@@ -37,7 +39,11 @@ const EXAMPLES = String[]
         include(joinpath($TESTS, "canonical.jl"))
         const make_model, make_state, tend! = an_model, an_state, an_tend!     # model-independent names, used below
         @testset "canonical setups, AN2D" begin
-            test_canonical(TraceableEnergetics.initialize, tend!, make_model(mgr = VectorizedCPU()),
+            # the state of a setup, from the constructor of CFAnelastics
+            init(m, fields) = CFAnelastics.initialize(m; fields.consvar, fields.q,
+                                                      velocity = TraceableEnergetics.mean_flow(m, fields.u) .+
+                                                                 TraceableEnergetics.perturbation_velocity(m, fields.ψ))
+            test_canonical(init, tend!, make_model(mgr = VectorizedCPU()),
                            make_model(boundary = (Bounded, Bounded), walls = forced_box))
         end
     end
@@ -48,7 +54,14 @@ const EXAMPLES = String[]
         include(joinpath($TESTS, "canonical.jl"))
         const make_model, make_state, tend! = fc_model, fc_state, fc_tend!
         @testset "canonical setups, FC2D" begin
-            test_canonical((m, fields) -> TraceableEnergetics.initialize(m, fields; pref = 1e5), tend!,
+            # the state of a setup, from the constructor of CFCompressible, with the balanced density of each column
+            function init(m, fields)
+                density = CFCompressible.balanced_density(m; fields.consvar, fields.q, pref = 1e5)
+                return CFCompressible.initialize(m; density, fields.consvar, fields.q,
+                                                 velocity = TraceableEnergetics.mean_flow(m, fields.u) .+
+                                                            TraceableEnergetics.perturbation_velocity(m, fields.ψ; density))
+            end
+            test_canonical(init, tend!,
                            make_model(mgr = VectorizedCPU()), make_model(boundary = (Bounded, Bounded), walls = forced_box))
         end
     end

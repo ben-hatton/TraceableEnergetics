@@ -1,8 +1,8 @@
 module TraceableEnergetics
-# Shows that anelastic dynamics are energetically traceable to the fully compressible equations: model-independent
-# initial conditions (setups), shared by the anelastic (AN2D) and fully compressible (FC2D) box models, the diagnostics
-# of either model, among them the reference state of available potential energy, and their output during a run (NetCDF
-# or JLD2 data files, videos).
+# Shows that anelastic dynamics are energetically traceable to the fully compressible equations: what the initial
+# conditions of the anelastic (AN2D) and fully compressible (FC2D) box models share, the diagnostics of either model,
+# among them the reference state of available potential energy, and their output during a run (NetCDF or JLD2 data
+# files, videos).
 
 using CFBoxes: Periodic, Bounded, boundary_topology, cellpoint, ncells, nfaces, interior, coordinates, dims,
                halo_size, cellgrid, facegrid, Face, Cell, alloc, interior_cells, interior_faces, fill_halo!, ZeroGradient, periodize!,
@@ -17,16 +17,13 @@ using Roots: find_zero, A42
 using ForwardDiff: Dual, partials
 using CairoMakie: Makie, Figure, Axis, Colorbar, Observable, heatmap!, lift, record
 
-export linear_profile, tanh_profile, shear, jet, couette, mode, noise, consvar_from_theta
-export setup, kelvin_helmholtz, rayleigh_benard, rising_bubble, lock_exchange
-export initialize
-export diagnostics, diagnostic_info, interior_diagnostic, diagnostic_coordinates
+export consvar_from_theta, mean_flow, perturbation_velocity, noise
+export diagnostics, diagnostic_info, entry, interior_diagnostic, diagnostic_coordinates
 export Outputs, record!, DataFile, read_diagnostic, DiagnosticVideo, IntegralSeries, read_series, Thinned
 export AbstractRearrangement, SortedRearrangement, ExactRearrangement, AnelasticLorenzReference, CompressibleLorenzReference, reference_state!
 
 # initial states
 include("setups.jl")
-include("initialize.jl")
 # numerical methods of the reference state: interpolation, minimisation, placement of masses, the transportation
 # simplex, quadrature
 include("numerics/interpolation.jl")
